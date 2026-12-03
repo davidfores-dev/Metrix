@@ -1,0 +1,295 @@
+using System.Management;
+using System.Runtime.InteropServices;
+
+namespace Metrix.App.Services;
+
+/// <summary>
+/// CPU usage via GetSystemTimes (kernel32) -- the same primitive Task Manager itself uses --
+/// and per-physical-core clock speed via WMI's "% Processor Performance" counters. No driver,
+/// no process access.
+///
+/// Deliberately NOT using System.Diagnostics.PerformanceCounter: querying even one legacy
+/// perf-counter category ("Processor", "GPU Engine", ...) makes Windows load every registered
+/// legacy performance-counter provider DLL into this process (netfxperf, perfdisk, tapiperf,
+/// rasctrs, usbperf, and dozens more -- confirmed via the process's own module list). That
+/// extensible-counter mechanism is known to be fragile, and on this machine one of those DLLs
+/// corrupted the native heap badly enough to crash the whole app a few seconds to a couple of
+/// minutes after startup (STATUS_STACK_BUFFER_OVERRUN, always at the same faulting address,
+/// confirmed by bisecting every other native call in this app down to zero before finding this
+/// one). GetSystemTimes avoids that subsystem entirely.
+///
+/// Also deliberately NOT using CallNtPowerInformation(ProcessorInformation) for the live clock:
+/// on real hardware (confirmed against HWiNFO on the user's own PC, 8c/16t) that API reports a
+/// static, nominal number that never reflects turbo/Speed Shift/CPPC boosting, so the HUD
+/// showed a clock that never moved even while the real clock was visibly rising with voltage in
+/// HWiNFO. WMI's "% Processor Performance" counter
+/// (Win32_PerfFormattedData_PerfOS_Processor) is the same ratio-of-base-clock Task Manager uses
+/// to show a live, moving GHz value -- it can exceed 100% under turbo, so multiplying it by the
+/// processor's rated MaxClockSpeed gives a real, moving effective clock per logical processor.
+///
+/// Windows exposes one performance-counter instance per *logical* processor (thread), but a
+/// hyperthreaded/SMT core should only ever show up once in the HUD (8 cores, not 16 threads).
+/// GetLogicalProcessorInformationEx(RelationProcessorCore) gives the real topology -- which
+/// logical processor indices share a physical core -- without guessing that sibling threads are
+/// simply adjacent indices, so this also holds up on hybrid CPUs where some cores have no SMT
+/// sibling at all.
+/// </summary>
+public sealed class CpuMetricsService : IDisposable
+{
+    private const int RelationProcessorCore = 0;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetSystemTimes(out long idleTime, out long kernelTime, out long userTime);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetLogicalProcessorInformationEx(int relationshipType, IntPtr buffer, ref uint returnedLength);
+
+    private long _prevIdle;
+    private long _prevKernel;
+    private long _prevUser;
+    private bool _havePrevious;
+
+    private readonly int[][] _physicalCoreThreadIndices;
+    private readonly double _baseClockMhz;
+
+    public CpuMetricsService()
+    {
+        _physicalCoreThreadIndices = DetectPhysicalCoreTopology();
+        _baseClockMhz = ReadBaseClockMhz();
+    }
+
+    public double ReadUsagePercent()
+    {
+        try
+        {
+            if (!GetSystemTimes(out var idle, out var kernel, out var user))
+            {
+                return 0;
+            }
+
+            if (!_havePrevious)
+            {
+                _prevIdle = idle;
+                _prevKernel = kernel;
+                _prevUser = user;
+                _havePrevious = true;
+                return 0;
+            }
+
+            var idleDelta = idle - _prevIdle;
+            var kernelDelta = kernel - _prevKernel;
+            var userDelta = user - _prevUser;
+
+            _prevIdle = idle;
+            _prevKernel = kernel;
+            _prevUser = user;
+
+            var totalDelta = kernelDelta + userDelta;
+            if (totalDelta <= 0)
+            {
+                return 0;
+            }
+
+            var busy = totalDelta - idleDelta;
+            return Math.Clamp(100.0 * busy / totalDelta, 0, 100);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// One live MHz value per physical core (sized to the real core count -- e.g. 8 on an
+    /// 8-core/16-thread CPU, not 16). For a core with SMT siblings, the highest of its
+    /// siblings' live frequency is reported, since whichever thread is actually busy reflects
+    /// the core's real current boost state.
+    /// </summary>
+    public double[] ReadPerCoreFrequencyMhz()
+    {
+        if (_physicalCoreThreadIndices.Length == 0 || _baseClockMhz <= 0)
+        {
+            return Array.Empty<double>();
+        }
+
+        try
+        {
+            var perThreadPercent = ReadPerThreadPerformancePercent();
+            if (perThreadPercent.Count == 0)
+            {
+                return Array.Empty<double>();
+            }
+
+            var result = new double[_physicalCoreThreadIndices.Length];
+            for (var coreIndex = 0; coreIndex < _physicalCoreThreadIndices.Length; coreIndex++)
+            {
+                double best = 0;
+                foreach (var threadIndex in _physicalCoreThreadIndices[coreIndex])
+                {
+                    if (perThreadPercent.TryGetValue(threadIndex, out var percent))
+                    {
+                        best = Math.Max(best, _baseClockMhz * percent / 100.0);
+                    }
+                }
+
+                result[coreIndex] = best;
+            }
+
+            return result;
+        }
+        catch
+        {
+            return Array.Empty<double>();
+        }
+    }
+
+    private static Dictionary<int, double> ReadPerThreadPerformancePercent()
+    {
+        var result = new Dictionary<int, double>();
+        try
+        {
+            // "% Processor Performance" lives on the newer "Processor Information" perfmon
+            // object (WMI class below), NOT on the legacy "Processor" object
+            // (Win32_PerfFormattedData_PerfOS_Processor) -- that older one only has basic
+            // %busy/%idle counters and has no frequency-scaling-aware property at all.
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name, PercentProcessorPerformance FROM Win32_PerfFormattedData_Counters_ProcessorInformation");
+
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                var name = obj["Name"] as string;
+                if (name is null)
+                {
+                    continue;
+                }
+
+                // Instance names here are "<NUMA node>,<logical processor index>" (e.g. "0,0",
+                // "0,15") or "_Total" -- take whatever follows the last comma.
+                var indexPart = name.Contains(',') ? name[(name.LastIndexOf(',') + 1)..] : name;
+                if (!int.TryParse(indexPart, out var threadIndex))
+                {
+                    continue; // skips "_Total" and anything else unparseable.
+                }
+
+                result[threadIndex] = Convert.ToDouble(obj["PercentProcessorPerformance"]);
+            }
+        }
+        catch
+        {
+            // Leave whatever was collected (possibly nothing); callers treat an empty map as
+            // "unavailable".
+        }
+
+        return result;
+    }
+
+    private static double ReadBaseClockMhz()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT MaxClockSpeed FROM Win32_Processor");
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                if (obj["MaxClockSpeed"] is uint mhz && mhz > 0)
+                {
+                    return mhz;
+                }
+            }
+        }
+        catch
+        {
+            // WMI not available; live clock stays unavailable (0).
+        }
+
+        return 0;
+    }
+
+    private static int[][] DetectPhysicalCoreTopology()
+    {
+        var buffer = IntPtr.Zero;
+        try
+        {
+            uint length = 0;
+            GetLogicalProcessorInformationEx(RelationProcessorCore, IntPtr.Zero, ref length);
+            if (length == 0)
+            {
+                return FallbackOneThreadPerCore();
+            }
+
+            buffer = Marshal.AllocHGlobal((int)length);
+            if (!GetLogicalProcessorInformationEx(RelationProcessorCore, buffer, ref length))
+            {
+                return FallbackOneThreadPerCore();
+            }
+
+            var cores = new List<int[]>();
+            var offset = 0;
+            while (offset < length)
+            {
+                var recordPtr = buffer + offset;
+                var relationship = Marshal.ReadInt32(recordPtr);
+                var size = (uint)Marshal.ReadInt32(recordPtr + 4);
+                if (size == 0)
+                {
+                    break; // malformed; stop rather than loop forever.
+                }
+
+                if (relationship == RelationProcessorCore)
+                {
+                    var groupCount = Marshal.ReadInt16(recordPtr + 30);
+                    if (groupCount >= 1)
+                    {
+                        // Only the first group is read: consumer desktops have a single
+                        // processor group (up to 64 logical processors), which covers every
+                        // real system this app targets.
+                        var mask = (ulong)Marshal.ReadInt64(recordPtr + 32);
+                        var threads = new List<int>();
+                        for (var bit = 0; bit < 64; bit++)
+                        {
+                            if ((mask & (1UL << bit)) != 0)
+                            {
+                                threads.Add(bit);
+                            }
+                        }
+
+                        if (threads.Count > 0)
+                        {
+                            cores.Add(threads.ToArray());
+                        }
+                    }
+                }
+
+                offset += (int)size;
+            }
+
+            return cores.Count > 0 ? cores.ToArray() : FallbackOneThreadPerCore();
+        }
+        catch
+        {
+            return FallbackOneThreadPerCore();
+        }
+        finally
+        {
+            if (buffer != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+    }
+
+    private static int[][] FallbackOneThreadPerCore()
+    {
+        var count = Environment.ProcessorCount;
+        var cores = new int[count][];
+        for (var i = 0; i < count; i++)
+        {
+            cores[i] = new[] { i };
+        }
+
+        return cores;
+    }
+
+    public void Dispose()
+    {
+    }
+}
