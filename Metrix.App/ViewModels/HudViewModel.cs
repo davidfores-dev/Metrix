@@ -132,11 +132,15 @@ public sealed class HudViewModel : INotifyPropertyChanged
         CpuBrush = UsageBrush(snapshot.CpuUsagePercent);
         GpuBrush = UsageBrush(snapshot.GpuUsagePercent);
 
-        RamText = $"RAM {snapshot.RamUsedMb / 1024.0:0.0} / {snapshot.RamTotalMb / 1024.0:0.0} GB";
+        // The real, usable total is always a little under the marketed capacity (reserved
+        // firmware/BIOS memory for RAM, driver-reserved VRAM) -- rounding it to the nearest
+        // whole GB shows the number on the box ("16", "12") instead of the slightly-off raw
+        // one ("15.9", "11.8").
+        RamText = $"RAM {snapshot.RamUsedMb / 1024.0:0.0} / {Math.Round(snapshot.RamTotalMb / 1024.0):0} GB";
         RamBrush = snapshot.RamTotalMb > 0 ? UsageBrush(100.0 * snapshot.RamUsedMb / snapshot.RamTotalMb) : InfoBrush;
 
         VramText = snapshot.GpuVramTotalMb > 0
-            ? $"VRAM {snapshot.GpuVramUsedMb / 1024.0:0.0} / {snapshot.GpuVramTotalMb / 1024.0:0.0} GB"
+            ? $"VRAM {snapshot.GpuVramUsedMb / 1024.0:0.0} / {Math.Round(snapshot.GpuVramTotalMb / 1024.0):0} GB"
             : $"VRAM {snapshot.GpuVramUsedMb / 1024.0:0.0} GB";
         VramBrush = snapshot.GpuVramTotalMb > 0 ? UsageBrush(100.0 * snapshot.GpuVramUsedMb / snapshot.GpuVramTotalMb) : InfoBrush;
 

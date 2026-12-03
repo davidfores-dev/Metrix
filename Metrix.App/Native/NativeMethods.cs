@@ -22,6 +22,14 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+    private static readonly IntPtr HwndTopmost = new(-1);
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoActivate = 0x0010;
+
     private const uint ModControl = 0x0002;
     private const uint ModAlt = 0x0001;
     private const uint VkH = 0x48;
@@ -39,6 +47,16 @@ internal static class NativeMethods
 
     public static void UnregisterToggleVisibilityHotkey(IntPtr hwnd) =>
         UnregisterHotKey(hwnd, ToggleVisibilityHotkeyId);
+
+    /// <summary>
+    /// Re-asserts this window at the top of the z-order without stealing focus. WPF's
+    /// Topmost="True" only places the window once -- when another app (a game, a launcher,
+    /// a UAC prompt) marks its own window topmost too, ours can end up buried behind it even
+    /// though Topmost is still "true". Calling this on every tick keeps the overlay visible
+    /// regardless of what else just grabbed the topmost band.
+    /// </summary>
+    public static void EnsureTopmost(IntPtr hwnd) =>
+        SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
 
     /// <summary>
     /// Makes the window click-through (mouse input passes to whatever is behind it, e.g. the game)

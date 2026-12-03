@@ -172,6 +172,12 @@ public sealed class GpuMetricsService : IDisposable
 
     private static double ReadTotalVramMb()
     {
+        var fromRegistry = ReadTotalVramMbFromRegistry();
+        if (fromRegistry > 0)
+        {
+            return fromRegistry;
+        }
+
         try
         {
             using var searcher = new ManagementObjectSearcher("SELECT AdapterRAM FROM Win32_VideoController");
@@ -197,5 +203,44 @@ public sealed class GpuMetricsService : IDisposable
         }
 
         return 0;
+    }
+
+    // Win32_VideoController.AdapterRAM is a 32-bit field: drivers clamp it to ~4095 MB
+    // (0xFFFFFFFF bytes) once the card actually has more than that, which is why a 12 GB
+    // card was showing as "4 GB total". Modern AMD/NVIDIA/Intel drivers also publish the
+    // real, 64-bit VRAM size in the registry -- the same place tools like GPU-Z read it
+    // from -- which avoids needing DXGI/COM interop just for this one number.
+    private static double ReadTotalVramMbFromRegistry()
+    {
+        const string classKeyPath = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+        double best = 0;
+        try
+        {
+            using var classKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(classKeyPath);
+            if (classKey is null)
+            {
+                return 0;
+            }
+
+            foreach (var subKeyName in classKey.GetSubKeyNames())
+            {
+                if (!int.TryParse(subKeyName, out _))
+                {
+                    continue;
+                }
+
+                using var adapterKey = classKey.OpenSubKey(subKeyName);
+                if (adapterKey?.GetValue("HardwareInformation.qwMemorySize") is long qwMemorySize && qwMemorySize > 0)
+                {
+                    best = Math.Max(best, qwMemorySize / 1024.0 / 1024.0);
+                }
+            }
+        }
+        catch
+        {
+            // Key not present on this driver/OS version -- caller falls back to AdapterRAM.
+        }
+
+        return best;
     }
 }

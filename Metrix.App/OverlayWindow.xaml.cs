@@ -69,6 +69,11 @@ public partial class OverlayWindow : Window
 
     private void RefreshDisplay()
     {
+        if (_settings.Visible)
+        {
+            NativeMethods.EnsureTopmost(_hwnd);
+        }
+
         _viewModel.Tick();
 
         FpsTextBlock.Text = _viewModel.FpsText;
