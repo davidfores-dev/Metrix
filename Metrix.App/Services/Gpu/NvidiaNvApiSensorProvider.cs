@@ -9,9 +9,17 @@ namespace Metrix.App.Services.Gpu;
 /// NVAPI only exports one named function (nvapi_QueryInterface); every real entry point is
 /// fetched through it by a fixed numeric ID. Those IDs and struct ".version" values are
 /// NVIDIA's own stable, publicly documented ABI (the same ones open-source monitoring tools
-/// such as LibreHardwareMonitor use) — but this machine has no NVIDIA GPU to verify against,
-/// so treat this provider as unverified until tested on real NVIDIA hardware. Every call is
-/// guarded so a mismatch degrades to "unavailable" rather than wrong data or a crash.
+/// such as LibreHardwareMonitor use). Every call is guarded so a mismatch degrades to
+/// "unavailable" rather than wrong data or a crash.
+///
+/// Verified on real hardware (RTX 4070 Ti): temperature reads correctly (36 °C at idle) once
+/// the version/sensor-index values below are set right. Fan RPM does not: NvAPI_GPU_GetTachReading
+/// returns NVAPI_NOT_SUPPORTED on this GPU — modern NVIDIA cards don't expose fan speed through
+/// this (or the equally legacy NvAPI_GPU_GetCoolerSettings) public API; the replacement
+/// "ClientFanCoolers" functions are undocumented and unsupported by NVIDIA's own SDK (confirmed
+/// on NVIDIA's developer forum), so guessing their struct layout risks showing a fabricated RPM
+/// value — exactly what this project avoids elsewhere. Fan stays "N/D" on NVIDIA until NVIDIA
+/// documents a real API for it.
 /// </summary>
 public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
 {
@@ -53,7 +61,14 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
         public NV_GPU_THERMAL_SETTINGS_SENSOR Sensor2;
     }
 
-    private const int NV_GPU_THERMAL_SETTINGS_VER = 16 | (2 << 16); // sizeof(struct) | (version << 16), per NVAPI convention.
+    // sizeof(NV_GPU_THERMAL_SETTINGS) | (version << 16), per NVAPI convention. The struct is
+    // 4 (Version) + 4 (Count) + 3 * 20 (Sensor0..2, 5 ints each) = 68 bytes, not 16 — a wrong
+    // size here made NVAPI reject the call with NVAPI_INVALID_ARGUMENT on real hardware.
+    private const int NV_GPU_THERMAL_SETTINGS_VER = 68 | (2 << 16);
+
+    // NVAPI_THERMAL_TARGET_ALL. The previous -1 is NVAPI_THERMAL_TARGET_UNKNOWN, an invalid
+    // sensor target that NVAPI also rejected with NVAPI_INVALID_ARGUMENT.
+    private const int NVAPI_THERMAL_TARGET_ALL = 15;
 
     private InitializeDelegate? _initialize;
     private EnumPhysicalGPUsDelegate? _enumGpus;
@@ -123,7 +138,7 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
         try
         {
             var settings = new NV_GPU_THERMAL_SETTINGS { Version = NV_GPU_THERMAL_SETTINGS_VER };
-            if (_getThermal is not null && _getThermal(_gpuHandle, -1 /* ALL_THERMAL_SENSORS */, ref settings) == NVAPI_OK
+            if (_getThermal is not null && _getThermal(_gpuHandle, NVAPI_THERMAL_TARGET_ALL, ref settings) == NVAPI_OK
                 && settings.Count > 0)
             {
                 temp = settings.Sensor0.CurrentTemp;

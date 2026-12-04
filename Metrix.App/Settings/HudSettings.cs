@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using Metrix.App.Models;
+using Metrix.App.Services.Gpu;
 
 namespace Metrix.App.Settings;
 
@@ -50,7 +51,17 @@ public sealed class HudSettings
             // Fall back to defaults if the settings file is missing or corrupt.
         }
 
-        return new HudSettings();
+        var settings = new HudSettings();
+
+        // No NVAPI call exposes GPU fan RPM on NVIDIA (see NvidiaNvApiSensorProvider) -- on a
+        // first run with an NVIDIA GPU, default the row off rather than showing a permanent
+        // "N/D". AMD (and everything else) keeps it on: fan RPM is verified working there.
+        if (GpuVendorDetector.DetectPrimaryVendor() == GpuVendor.Nvidia)
+        {
+            settings.ShowFan = false;
+        }
+
+        return settings;
     }
 
     public void Save()

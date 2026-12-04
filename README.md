@@ -86,8 +86,13 @@ fuentes está disponible, se muestra "N/D" en vez de un dato inventado.
     `ADL2_New_QueryPMLogData_Get`. Los índices de sensor se determinaron empíricamente,
     con un rango de cordura (0-120 °C, <8000 RPM) para mostrar "N/D" en vez de un dato
     falso si no aplican en otra familia de GPU AMD.
-  - **NVIDIA**: implementado contra la API pública y estable de NVAPI, pero sin verificar
-    en hardware NVIDIA real todavía.
+  - **NVIDIA**: temperatura **verificada en hardware real** (RTX 4070 Ti) vía NVAPI
+    (`NvAPI_GPU_GetThermalSettings`). El ventilador se muestra como "N/D": NVIDIA no expone
+    RPM/velocidad de ventilador en ninguna API pública de NVAPI en GPUs modernas — las
+    funciones legacy (`GetTachReading`, `GetCoolerSettings`) devuelven NOT_SUPPORTED, y la
+    única alternativa (`ClientFanCoolers*`) es una API sin documentar y sin soporte oficial
+    en el SDK de NVIDIA, por lo que implementarla a base de suposiciones mostraría un dato
+    inventado — justo lo que este proyecto evita.
   - **Intel**: placeholder ("N/D") hasta tener hardware para probarlo.
 
 ## Estructura
@@ -123,7 +128,6 @@ oculta el HUD en cualquier momento, incluso con el juego en primer plano.
 
 ## Pendiente / siguientes pasos
 
-- Verificar el proveedor NVIDIA en una GPU NVIDIA real antes de darlo por bueno.
 - Verificar la detección de adaptador activo con una eGPU AMD realmente conectada junto a
   la GPU interna (hecho a priori, sin un segundo adaptador físico para probarlo todavía).
 - Portar la temperatura de CPU a un portátil con placa no-Gigabyte (ASUS ROG, Intel
