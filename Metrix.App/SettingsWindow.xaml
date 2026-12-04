@@ -8,7 +8,8 @@
         ResizeMode="NoResize"
         Background="#1A1A1A">
     <StackPanel Margin="16">
-        <CheckBox x:Name="VisibleCheck" Content="Mostrar HUD (Ctrl+Alt+H)" Foreground="White" Margin="0,0,0,12"/>
+        <CheckBox x:Name="VisibleCheck" Content="Mostrar HUD (Ctrl+Alt+H)" Foreground="White" Margin="0,0,0,4"/>
+        <CheckBox x:Name="ClickThroughCheck" Content="Click a traves del HUD" Foreground="White" Margin="0,0,0,12"/>
 
         <TextBlock Text="Modo" Foreground="White" FontWeight="Bold" Margin="0,0,0,6"/>
         <RadioButton x:Name="AdvancedModeRadio" Content="Avanzado (caja en una esquina)" Foreground="White" GroupName="Mode" Margin="0,0,0,4"/>

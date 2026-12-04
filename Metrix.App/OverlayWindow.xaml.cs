@@ -41,11 +41,17 @@ public partial class OverlayWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        NativeMethods.SetClickThrough(_hwnd, _settings.Locked);
+        NativeMethods.SetClickThrough(_hwnd, EffectiveClickThrough());
+        UpdateCursorForLockState();
 
         NativeMethods.RegisterToggleVisibilityHotkey(_hwnd);
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
     }
+
+    // The window can only receive the mouse input a drag needs when it isn't click-through, so
+    // unlocking (to reposition) always wins over the ClickThroughEnabled setting -- otherwise
+    // "unlocked" would still let every click fall through to the game and nothing could drag.
+    private bool EffectiveClickThrough() => _settings.Locked && _settings.ClickThroughEnabled;
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -145,20 +151,41 @@ public partial class OverlayWindow : Window
     public void SetLocked(bool locked)
     {
         _settings.Locked = locked;
-        NativeMethods.SetClickThrough(_hwnd, locked);
+        NativeMethods.SetClickThrough(_hwnd, EffectiveClickThrough());
+        UpdateCursorForLockState();
         _settings.Save();
+    }
+
+    /// <summary>Re-applies click-through after a Settings change (ClickThroughEnabled toggled).</summary>
+    public void ApplyClickThroughState()
+    {
+        NativeMethods.SetClickThrough(_hwnd, EffectiveClickThrough());
+    }
+
+    private void UpdateCursorForLockState()
+    {
+        // The four-direction move cursor is the user's cue that dragging is live; it only
+        // shows up once unlocked, since a locked (and usually click-through) window never
+        // gets real mouse-hover from WPF's input system anyway.
+        Cursor = _settings.Locked ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.SizeAll;
     }
 
     public void SetCorner(Corner corner)
     {
         _settings.Corner = corner;
+        _settings.UseFreePosition = false;
         ApplyLayout();
         _settings.Save();
     }
 
     public void OpenSettings()
     {
-        var window = new SettingsWindow(_settings, ApplyLayout) { Owner = this };
+        var window = new SettingsWindow(_settings, () =>
+        {
+            ApplyLayout();
+            ApplyClickThroughState();
+        })
+        { Owner = this };
         window.ShowDialog();
     }
 
@@ -170,6 +197,7 @@ public partial class OverlayWindow : Window
     public void ApplyLayout()
     {
         Visibility = _settings.Visible ? Visibility.Visible : Visibility.Hidden;
+        UpdateCursorForLockState();
 
         var isCompact = _settings.Mode == Models.HudDisplayMode.Compact;
 
@@ -188,7 +216,14 @@ public partial class OverlayWindow : Window
         else
         {
             SizeToContent = SizeToContent.WidthAndHeight;
-            PositionAtCorner();
+            if (_settings.UseFreePosition)
+            {
+                PositionAtFreeLocation();
+            }
+            else
+            {
+                PositionAtCorner();
+            }
         }
     }
 
@@ -227,6 +262,11 @@ public partial class OverlayWindow : Window
         };
     }
 
+    private bool _dragging;
+    private System.Windows.Point _dragStartMouseScreen;
+    private double _dragStartLeft;
+    private double _dragStartTop;
+
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_settings.Locked)
@@ -241,29 +281,66 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        DragMove();
-        SnapToNearestCorner();
+        _dragging = true;
+        _dragStartMouseScreen = PointToScreen(e.GetPosition(this));
+        _dragStartLeft = Left;
+        _dragStartTop = Top;
+        CaptureMouse();
+        e.Handled = true;
     }
 
-    private void SnapToNearestCorner()
+    private void OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (!_dragging)
+        {
+            return;
+        }
+
+        var current = PointToScreen(e.GetPosition(this));
+        var newLeft = _dragStartLeft + (current.X - _dragStartMouseScreen.X);
+        var newTop = _dragStartTop + (current.Y - _dragStartMouseScreen.Y);
+
+        var clamped = ClampToScreen(newLeft, newTop);
+        Left = clamped.X;
+        Top = clamped.Y;
+    }
+
+    private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_dragging)
+        {
+            return;
+        }
+
+        _dragging = false;
+        ReleaseMouseCapture();
+
+        // Free placement replaces the automatic corner until the user picks a corner again
+        // from the tray menu (SetCorner clears UseFreePosition).
+        _settings.UseFreePosition = true;
+        _settings.FreePositionLeft = Left;
+        _settings.FreePositionTop = Top;
+        _settings.Save();
+    }
+
+    /// <summary>Keeps the whole HUD rectangle inside the screen's work area -- it must never
+    /// be able to leave the screen, dragged or otherwise.</summary>
+    private System.Windows.Point ClampToScreen(double left, double top)
     {
         var area = SystemParameters.WorkArea;
-        var centerX = Left + ActualWidth / 2;
-        var centerY = Top + ActualHeight / 2;
+        var maxLeft = Math.Max(area.Left, area.Right - ActualWidth);
+        var maxTop = Math.Max(area.Top, area.Bottom - ActualHeight);
 
-        var isLeft = centerX < area.Left + area.Width / 2;
-        var isTop = centerY < area.Top + area.Height / 2;
+        return new System.Windows.Point(
+            Math.Clamp(left, area.Left, maxLeft),
+            Math.Clamp(top, area.Top, maxTop));
+    }
 
-        _settings.Corner = (isLeft, isTop) switch
-        {
-            (true, true) => Corner.TopLeft,
-            (false, true) => Corner.TopRight,
-            (true, false) => Corner.BottomLeft,
-            _ => Corner.BottomRight
-        };
-
-        PositionAtCorner();
-        _settings.Save();
+    private void PositionAtFreeLocation()
+    {
+        var clamped = ClampToScreen(_settings.FreePositionLeft, _settings.FreePositionTop);
+        Left = clamped.X;
+        Top = clamped.Y;
     }
 
     public void Shutdown()

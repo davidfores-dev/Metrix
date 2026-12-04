@@ -96,7 +96,7 @@ public partial class App : Application
     {
         var menu = new ContextMenuStrip();
 
-        var lockItem = new ToolStripMenuItem("Bloqueado (click-through)")
+        var lockItem = new ToolStripMenuItem("Bloqueado (fijo, no se puede mover)")
         {
             CheckOnClick = true,
             Checked = settings.Locked

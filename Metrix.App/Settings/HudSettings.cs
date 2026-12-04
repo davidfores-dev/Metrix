@@ -8,9 +8,27 @@ namespace Metrix.App.Settings;
 public sealed class HudSettings
 {
     public Corner Corner { get; set; } = Corner.TopLeft;
-    public int MarginX { get; set; } = 16;
-    public int MarginY { get; set; } = 16;
+
+    // 0: the four automatic corners touch the screen's edges directly, not floating off them.
+    public int MarginX { get; set; } = 0;
+    public int MarginY { get; set; } = 0;
+
+    // Locked = can't move the HUD (tray "Bloqueado"). Independent of click-through: dragging
+    // needs the window to receive mouse input, so it's forced non-click-through while unlocked
+    // regardless of ClickThroughEnabled -- see OverlayWindow.EffectiveClickThrough.
     public bool Locked { get; set; } = true;
+
+    // Whether mouse clicks pass through the HUD to the game/window behind it. Separate from
+    // Locked: this is "can the game still be clicked", not "can the HUD be moved".
+    public bool ClickThroughEnabled { get; set; } = true;
+
+    // Set by a free drag (see OverlayWindow.OnMouseLeftButtonUp). When true, the HUD is placed
+    // at FreePositionLeft/Top instead of snapping to Corner; picking a corner from the tray
+    // menu clears it again.
+    public bool UseFreePosition { get; set; } = false;
+    public double FreePositionLeft { get; set; } = 0;
+    public double FreePositionTop { get; set; } = 0;
+
     public bool Visible { get; set; } = true;
     public HudDisplayMode Mode { get; set; } = HudDisplayMode.Advanced;
 

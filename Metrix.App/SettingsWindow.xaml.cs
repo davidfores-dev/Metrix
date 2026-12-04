@@ -17,6 +17,7 @@ public partial class SettingsWindow : Window
         _onApplied = onApplied;
 
         VisibleCheck.IsChecked = settings.Visible;
+        ClickThroughCheck.IsChecked = settings.ClickThroughEnabled;
 
         AdvancedModeRadio.IsChecked = settings.Mode == HudDisplayMode.Advanced;
         CompactModeRadio.IsChecked = settings.Mode == HudDisplayMode.Compact;
@@ -37,6 +38,7 @@ public partial class SettingsWindow : Window
     private void OnSaveClicked(object sender, RoutedEventArgs e)
     {
         _settings.Visible = VisibleCheck.IsChecked == true;
+        _settings.ClickThroughEnabled = ClickThroughCheck.IsChecked == true;
         _settings.Mode = CompactModeRadio.IsChecked == true ? HudDisplayMode.Compact : HudDisplayMode.Advanced;
 
         _settings.ShowFps = ShowFpsCheck.IsChecked == true;
