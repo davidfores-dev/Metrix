@@ -151,13 +151,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
     public string? LastAutoGpuName { get; private set; }
 
     // _aggregator.ReadSnapshot() runs several synchronous WMI queries (CPU, GPU, VRAM,
-    // sensors) that can each take tens of milliseconds. Running that directly on the UI
-    // thread (as a plain Tick() called from DispatcherTimer.Tick used to) blocked every other
-    // input on that thread for the duration -- most noticeably as lag typing into the
-    // CPU/GPU name-edit text box, since a keystroke arriving mid-read had to wait for the
-    // whole WMI round trip before being processed. Reading the snapshot on a background
+    // sensors) that can each take tens of milliseconds. Reading that directly on the UI
+    // thread blocks it for the duration, every 500ms -- including while a modal dialog (e.g.
+    // the CPU/GPU name-edit box) is open and waiting for input, since DispatcherTimer keeps
+    // ticking through a nested ShowDialog message loop. That's what reads as "lag" hovering,
+    // clicking into, or moving the caret in that dialog. Reading the snapshot on a background
     // thread and only applying the (cheap, string-formatting-only) result back on the UI
-    // thread keeps the UI thread free the entire time WMI is actually blocking.
+    // thread keeps the UI thread free for the entire duration WMI is actually blocking.
     public async Task TickAsync()
     {
         var snapshot = await Task.Run(_aggregator.ReadSnapshot);

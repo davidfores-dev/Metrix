@@ -311,15 +311,6 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        // Clicking the CPU/GPU row itself opens the name-edit dialog instead of starting a
-        // drag -- checked before anything else so it takes priority over dragging from there.
-        if (ReferenceEquals(e.OriginalSource, CpuTextBlock) || ReferenceEquals(e.OriginalSource, GpuTextBlock))
-        {
-            e.Handled = true;
-            EditName(isGpu: ReferenceEquals(e.OriginalSource, GpuTextBlock));
-            return;
-        }
-
         if (_settings.Mode == Models.HudDisplayMode.Compact)
         {
             // The compact bar always spans the full screen width at the top; there's
@@ -333,6 +324,27 @@ public partial class OverlayWindow : Window
         _dragStartTop = Top;
         CaptureMouse();
         e.Handled = true;
+    }
+
+    // Attached directly to CpuTextBlock/GpuTextBlock (rather than relying on
+    // e.OriginalSource in the window-level handler above) because each of those renders as
+    // two colored Run children (title + value) for the per-vendor colors -- clicking directly
+    // on a glyph makes the Run the OriginalSource, not the TextBlock itself, which made the
+    // old OriginalSource-equality check miss most clicks. A handler on the TextBlock still
+    // fires during the bubble phase no matter which of its Run children was actually hit.
+    //
+    // Only a double-click (not a single click-and-drag) opens the dialog: a single click here
+    // falls through to the window-level handler above and starts a drag like clicking anywhere
+    // else on the HUD, so grabbing the box from directly over its own name text still works.
+    private void OnNameTextMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_settings.Locked || e.ClickCount < 2)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        EditName(isGpu: ReferenceEquals(sender, GpuTextBlock));
     }
 
     private void EditName(bool isGpu)
