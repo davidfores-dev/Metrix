@@ -11,8 +11,7 @@
         ResizeMode="NoResize"
         MouseLeftButtonDown="OnMouseLeftButtonDown"
         MouseMove="OnMouseMove"
-        MouseLeftButtonUp="OnMouseLeftButtonUp"
-        MouseWheel="OnMouseWheel">
+        MouseLeftButtonUp="OnMouseLeftButtonUp">
 
     <!-- Modo avanzado: caja en la esquina elegida, con todos los datos -->
     <Grid>

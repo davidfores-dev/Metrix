@@ -53,15 +53,16 @@ public sealed class CpuMetricsService : IDisposable
     private readonly int[][] _physicalCoreThreadIndices;
     private readonly double _baseClockMhz;
 
-    // Read once: the processor model never changes while the app is running, so there's no
-    // reason to hit WMI for it on every tick like the live counters above.
+    // Read once: the processor model/vendor never change while the app is running, so there's
+    // no reason to hit WMI for them on every tick like the live counters above.
     public string? Name { get; }
+    public CpuVendor Vendor { get; }
 
     public CpuMetricsService()
     {
         _physicalCoreThreadIndices = DetectPhysicalCoreTopology();
         _baseClockMhz = ReadBaseClockMhz();
-        Name = ReadProcessorName();
+        (Name, Vendor) = ReadProcessorInfo();
     }
 
     public double ReadUsagePercent()
@@ -213,26 +214,36 @@ public sealed class CpuMetricsService : IDisposable
     // Win32_Processor.Name comes back as a marketing string like
     // "Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz" -- strip the (R)/(TM) legal noise and the
     // trailing clock speed (already shown live, separately, by ReadPerCoreFrequencyMhz) so the
-    // HUD shows just "Intel Core i7-7700HQ".
-    private static string? ReadProcessorName()
+    // HUD shows just "Intel Core i7-7700HQ". Manufacturer comes back as the raw CPUID vendor
+    // string ("GenuineIntel"/"AuthenticAMD") -- used only to pick the HUD's per-vendor title
+    // color (see HudViewModel), not shown anywhere itself.
+    private static (string? Name, CpuVendor Vendor) ReadProcessorInfo()
     {
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_Processor");
+            using var searcher = new ManagementObjectSearcher("SELECT Name, Manufacturer FROM Win32_Processor");
             foreach (ManagementObject obj in searcher.Get())
             {
-                if (obj["Name"] is string name && !string.IsNullOrWhiteSpace(name))
+                var rawName = obj["Name"] as string;
+                var name = !string.IsNullOrWhiteSpace(rawName) ? CleanProcessorName(rawName) : null;
+
+                var manufacturer = (obj["Manufacturer"] as string ?? string.Empty).ToUpperInvariant();
+                var vendor = manufacturer switch
                 {
-                    return CleanProcessorName(name);
-                }
+                    _ when manufacturer.Contains("AMD") => CpuVendor.Amd,
+                    _ when manufacturer.Contains("INTEL") => CpuVendor.Intel,
+                    _ => CpuVendor.Unknown
+                };
+
+                return (name, vendor);
             }
         }
         catch
         {
-            // WMI not available; name stays unknown (null).
+            // WMI not available; name/vendor stay unknown.
         }
 
-        return null;
+        return (null, CpuVendor.Unknown);
     }
 
     private static string CleanProcessorName(string rawName)

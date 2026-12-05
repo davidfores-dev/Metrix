@@ -57,10 +57,6 @@ public sealed class HudSettings
     public string? CpuNameOverride { get; set; }
     public string? GpuNameOverride { get; set; }
 
-    // Cycled with the mouse wheel over the unlocked HUD (see OverlayWindow.OnMouseWheel) --
-    // picks one of HudViewModel.TitleColors. Only recolors each row's static title/label text
-    // (e.g. "CPU", "GPU temp"); telemetry values always keep their fixed severity color.
-    public int TitleColorIndex { get; set; } = 0;
     public bool ShowCpuFrequency { get; set; } = true;
     public bool ShowCpuCoresDetail { get; set; } = false;
     public bool ShowRam { get; set; } = true;

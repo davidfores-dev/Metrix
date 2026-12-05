@@ -110,12 +110,12 @@ public partial class OverlayWindow : Window
         UpdateFrameGraph();
     }
 
-    /// <summary>Renders a title+value row as two colored Runs: the title in the cycling theme
+    /// <summary>Renders a title+value row as two colored Runs: the title in its hardware-brand
     /// color, the value in its own fixed (never themeable) severity color.</summary>
-    private void SetTitledText(TextBlock block, HudViewModel.TitledLine line)
+    private static void SetTitledText(TextBlock block, HudViewModel.TitledLine line)
     {
         block.Inlines.Clear();
-        block.Inlines.Add(new Run(line.Title) { Foreground = _viewModel.TitleBrush });
+        block.Inlines.Add(new Run(line.Title) { Foreground = line.TitleBrush });
         block.Inlines.Add(new Run(" " + line.Value) { Foreground = line.ValueBrush });
     }
 
@@ -339,22 +339,6 @@ public partial class OverlayWindow : Window
         }
 
         _settings.Save();
-    }
-
-    // Scrolling over the unlocked HUD cycles the title/label text color -- never the telemetry
-    // values themselves, which always keep their fixed severity color (see HudViewModel).
-    private void OnMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (_settings.Locked)
-        {
-            return;
-        }
-
-        var count = HudViewModel.TitleColorCount;
-        var delta = e.Delta > 0 ? 1 : -1;
-        _settings.TitleColorIndex = ((_settings.TitleColorIndex + delta) % count + count) % count;
-        _settings.Save();
-        e.Handled = true;
     }
 
     private void OnMouseMove(object sender, System.Windows.Input.MouseEventArgs e)

@@ -35,11 +35,16 @@ public sealed class GpuMetricsService : IDisposable
     private readonly IGpuSensorProvider? _sensorProvider;
     private readonly IReadOnlyList<string> _adapterNamesInOrder;
 
+    // Read once: which vendor's card is installed never changes while the app is running --
+    // used only to pick the HUD's per-vendor title color (see HudViewModel).
+    public GpuVendor Vendor { get; }
+
     public GpuMetricsService()
     {
         _adapterNamesInOrder = ReadAdapterNamesInOrder();
         _totalVramMb = ReadTotalVramMb();
         _sensorProvider = GpuSensorProviderFactory.CreateForDetectedVendor();
+        Vendor = GpuVendorDetector.DetectPrimaryVendor();
     }
 
     public GpuSensorReading ReadSensors() =>

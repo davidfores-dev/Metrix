@@ -48,10 +48,12 @@ public sealed class MetricsAggregator : IDisposable
         {
             CpuUsagePercent = _cpu.ReadUsagePercent(),
             CpuName = _cpu.Name,
+            CpuVendor = _cpu.Vendor,
             CpuTemperatureCelsius = cpuTempCelsius,
             CpuCoreFrequenciesMhz = _cpu.ReadPerCoreFrequencyMhz(),
             GpuUsagePercent = gpuUsage.Percent,
             GpuActiveAdapterName = gpuUsage.AdapterName,
+            GpuVendor = _gpu.Vendor,
             GpuVramUsedMb = vramUsedMb,
             GpuVramTotalMb = vramTotalMb,
             GpuTemperatureCelsius = sensors.TemperatureCelsius,
