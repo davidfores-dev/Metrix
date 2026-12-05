@@ -36,29 +36,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
         return brush;
     }
 
-    // Severity colors are fixed -- never themeable: the whole point of a glance telling you
-    // something needs attention (green = fine, amber = busy/warm, red = alarm) breaks if the
-    // reading's own color can mean something else. Only each row's static title/label text is
-    // themeable, and that theme is the brand color of whichever part it's labeling (see below).
+    // Red is reserved strictly for a genuine alarm (a dangerously high temperature) -- every
+    // other reading is colored by hardware brand instead of by severity: a lighter sub-tone of
+    // the title's own vendor color (see CpuValueBrush/GpuValueBrush below). GoodBrush doubles as
+    // NVIDIA's lighter sub-green; it's also FPS/frametime's fixed color via the GPU brushes.
     private static readonly Brush GoodBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7C, 0xFC, 0x00)));
-    private static readonly Brush WarnBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x4D)));
     private static readonly Brush HotBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x50, 0x50)));
     private static readonly Brush NeutralBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x29, 0xB6, 0xF6)));
-
-    private static Brush UsageBrush(double percent) => percent switch
-    {
-        >= 85 => HotBrush,
-        >= 60 => WarnBrush,
-        _ => GoodBrush
-    };
-
-    private static Brush TempBrush(double? celsius) => celsius switch
-    {
-        null => NeutralBrush,
-        >= 85 => HotBrush,
-        >= 70 => WarnBrush,
-        _ => GoodBrush
-    };
 
     // Title/label colors are automatic, by hardware brand -- not user-chosen: every CPU-related
     // row (usage, temp, clock, per-core, and RAM, since it's the processor's memory) takes the
@@ -66,6 +50,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // card's own memory) takes the GPU vendor's color. FPS is fixed green regardless of either.
     private static readonly Brush IntelBlueBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x00, 0x71, 0xC5)));
     private static readonly Brush RyzenOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xB7, 0x4D)));
+    private static readonly Brush RyzenLightOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xCC, 0x80)));
     private static readonly Brush NvidiaGreenBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x76, 0xB9, 0x00)));
     private static readonly Brush AmdRedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xED, 0x1C, 0x24)));
 
@@ -83,12 +68,39 @@ public sealed class HudViewModel : INotifyPropertyChanged
         _ => NeutralBrush
     };
 
+    // CPU-related metric VALUES (usage, clock, per-core, RAM) use a lighter sub-tone of the CPU
+    // vendor's own title color, not the green/amber/red severity tiers -- NeutralBrush is
+    // already a light "sub-blue", a lighter tone of IntelBlueBrush, so Intel (and unknown
+    // vendors) just reuse it; Ryzen gets its own lighter sub-orange. Red stays reserved strictly
+    // for a genuine alarm, which for these rows means CpuTempValueBrush below.
+    private static Brush CpuValueBrush(CpuVendor vendor) => vendor switch
+    {
+        CpuVendor.Amd => RyzenLightOrangeBrush,
+        _ => NeutralBrush
+    };
+
+    private static Brush CpuTempValueBrush(CpuVendor vendor, double? celsius) =>
+        celsius >= 85 ? HotBrush : CpuValueBrush(vendor);
+
+    // Same idea for GPU-related values: a lighter sub-tone of the GPU vendor's title color --
+    // GoodBrush is already a lighter tone of NvidiaGreenBrush, so NVIDIA reuses it the same way
+    // Intel reuses NeutralBrush above. AMD GPU values fall back to the neutral sub-blue instead
+    // of a lighter red, since red is reserved strictly for a genuine alarm.
+    private static Brush GpuValueBrush(GpuVendor vendor) => vendor switch
+    {
+        GpuVendor.Nvidia => GoodBrush,
+        _ => NeutralBrush
+    };
+
+    private static Brush GpuTempValueBrush(GpuVendor vendor, double? celsius) =>
+        celsius >= 85 ? HotBrush : GpuValueBrush(vendor);
+
     // Every metric row is Title (static label, brand-colored by vendor) + Value (the reading,
     // fixed severity color) -- see OverlayWindow.RefreshDisplay, which renders each pair as two
     // colored Runs inside one TextBlock.
     public sealed record TitledLine(string Title, Brush TitleBrush, string Value, Brush ValueBrush);
 
-    private TitledLine _fpsLine = new("FPS", GoodBrush, "--", NeutralBrush);
+    private TitledLine _fpsLine = new("FPS", NeutralBrush, "--", NeutralBrush);
     public TitledLine FpsLine { get => _fpsLine; private set => SetField(ref _fpsLine, value); }
 
     private string _frameTimeText = string.Empty;
@@ -136,6 +148,8 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
         var cpuTitleBrush = CpuTitleBrush(snapshot.CpuVendor);
         var gpuTitleBrush = GpuTitleBrush(snapshot.GpuVendor);
+        var cpuValueBrush = CpuValueBrush(snapshot.CpuVendor);
+        var gpuValueBrush = GpuValueBrush(snapshot.GpuVendor);
 
         LastAutoCpuName = snapshot.CpuName;
         LastAutoGpuName = snapshot.GpuActiveAdapterName;
@@ -155,45 +169,43 @@ public sealed class HudViewModel : INotifyPropertyChanged
         var cpuLabel = _settings.ShowHardwareNames && effectiveCpuName is { } cpuName ? $" ({cpuName})" : string.Empty;
         var gpuLabel = _settings.ShowHardwareNames && effectiveGpuName is { } gpuName ? $" ({gpuName})" : string.Empty;
 
-        CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", UsageBrush(snapshot.CpuUsagePercent));
-        GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", UsageBrush(snapshot.GpuUsagePercent));
+        CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush);
+        GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush);
 
         // The real, usable total is always a little under the marketed capacity (reserved
         // firmware/BIOS memory for RAM, driver-reserved VRAM) -- rounding it to the nearest
         // whole GB shows the number on the box ("16", "12") instead of the slightly-off raw
         // one ("15.9", "11.8").
         var ramValue = $"{snapshot.RamUsedMb / 1024.0:0.0} / {Math.Round(snapshot.RamTotalMb / 1024.0):0} GB";
-        var ramBrush = snapshot.RamTotalMb > 0 ? UsageBrush(100.0 * snapshot.RamUsedMb / snapshot.RamTotalMb) : NeutralBrush;
-        RamLine = new TitledLine("RAM", cpuTitleBrush, ramValue, ramBrush);
+        RamLine = new TitledLine("RAM", cpuTitleBrush, ramValue, cpuValueBrush);
 
         var vramValue = snapshot.GpuVramTotalMb > 0
             ? $"{snapshot.GpuVramUsedMb / 1024.0:0.0} / {Math.Round(snapshot.GpuVramTotalMb / 1024.0):0} GB"
             : $"{snapshot.GpuVramUsedMb / 1024.0:0.0} GB";
-        var vramBrush = snapshot.GpuVramTotalMb > 0 ? UsageBrush(100.0 * snapshot.GpuVramUsedMb / snapshot.GpuVramTotalMb) : NeutralBrush;
-        VramLine = new TitledLine("VRAM", gpuTitleBrush, vramValue, vramBrush);
+        VramLine = new TitledLine("VRAM", gpuTitleBrush, vramValue, gpuValueBrush);
 
         GpuTempLine = new TitledLine(
             $"GPU temp{gpuLabel}",
             gpuTitleBrush,
             snapshot.GpuTemperatureCelsius.HasValue ? $"{snapshot.GpuTemperatureCelsius:0}C" : "N/D",
-            TempBrush(snapshot.GpuTemperatureCelsius));
+            GpuTempValueBrush(snapshot.GpuVendor, snapshot.GpuTemperatureCelsius));
 
         CpuTempLine = new TitledLine(
             $"CPU temp{cpuLabel}",
             cpuTitleBrush,
             snapshot.CpuTemperatureCelsius.HasValue ? $"{snapshot.CpuTemperatureCelsius:0}C" : "N/D",
-            TempBrush(snapshot.CpuTemperatureCelsius));
+            CpuTempValueBrush(snapshot.CpuVendor, snapshot.CpuTemperatureCelsius));
 
         FanLine = new TitledLine(
             "GPU fan",
             gpuTitleBrush,
             snapshot.GpuFanRpm.HasValue ? $"{snapshot.GpuFanRpm:0} RPM" : "N/D",
-            NeutralBrush);
+            gpuValueBrush);
 
         CpuCoreLines.Clear();
         if (snapshot.CpuCoreFrequenciesMhz.Length > 0)
         {
-            CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuCoreFrequenciesMhz.Average():0} MHz", NeutralBrush);
+            CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuCoreFrequenciesMhz.Average():0} MHz", cpuValueBrush);
 
             if (_settings.ShowCpuCoresDetail)
             {
@@ -205,20 +217,19 @@ public sealed class HudViewModel : INotifyPropertyChanged
                         : null;
 
                     var value = usage.HasValue ? $"{mhz:0} MHz  {usage:0}%" : $"{mhz:0} MHz";
-                    var valueBrush = usage.HasValue ? UsageBrush(usage.Value) : NeutralBrush;
-                    CpuCoreLines.Add(new TitledLine($"Core {i}", cpuTitleBrush, value, valueBrush));
+                    CpuCoreLines.Add(new TitledLine($"Core {i}", cpuTitleBrush, value, cpuValueBrush));
                 }
             }
         }
         else
         {
-            CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, "N/D", NeutralBrush);
+            CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, "N/D", cpuValueBrush);
         }
 
         bool frameAvailable = snapshot.FrameMetricsAvailable;
         if (frameAvailable)
         {
-            FpsLine = new TitledLine("FPS", GoodBrush, $"{snapshot.Fps:0}  (1% low {snapshot.Fps1PercentLow:0})", GoodBrush);
+            FpsLine = new TitledLine("FPS", gpuTitleBrush, $"{snapshot.Fps:0}  (1% low {snapshot.Fps1PercentLow:0})", gpuValueBrush);
             FrameTimeText = $"{snapshot.FrameTimeMs:0.0} ms";
 
             FrameTimeHistory.Add(snapshot.FrameTimeMs);
@@ -229,7 +240,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         }
         else
         {
-            FpsLine = new TitledLine("FPS", GoodBrush, "ejecuta como administrador", NeutralBrush);
+            FpsLine = new TitledLine("FPS", gpuTitleBrush, "ejecuta como administrador", NeutralBrush);
             FrameTimeText = string.Empty;
         }
 
