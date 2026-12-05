@@ -65,6 +65,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
     {
         GpuVendor.Nvidia => NvidiaGreenBrush,
         GpuVendor.Amd => AmdRedBrush,
+        GpuVendor.Intel => IntelBlueBrush,
         _ => NeutralBrush
     };
 
