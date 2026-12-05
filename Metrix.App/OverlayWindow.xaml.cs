@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -46,6 +48,16 @@ public partial class OverlayWindow : Window
 
         NativeMethods.RegisterToggleVisibilityHotkey(_hwnd);
         HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+
+        // Fixes the HUD getting buried behind a game the instant it launches/takes focus,
+        // instead of only recovering on the next periodic EnsureTopmost tick.
+        NativeMethods.RegisterForegroundChangedHook(() =>
+        {
+            if (_settings.Visible)
+            {
+                NativeMethods.EnsureTopmost(_hwnd);
+            }
+        });
     }
 
     // The window can only receive the mouse input a drag needs when it isn't click-through, so
@@ -82,26 +94,29 @@ public partial class OverlayWindow : Window
 
         _viewModel.Tick();
 
-        FpsTextBlock.Text = _viewModel.FpsText;
+        SetTitledText(FpsTextBlock, _viewModel.FpsLine);
         FrameTimeTextBlock.Text = _viewModel.FrameTimeText;
-        GpuTextBlock.Text = _viewModel.GpuText;
-        GpuTextBlock.Foreground = _viewModel.GpuBrush;
-        CpuTextBlock.Text = _viewModel.CpuText;
-        CpuTextBlock.Foreground = _viewModel.CpuBrush;
-        TempTextBlock.Text = _viewModel.TempText;
-        TempTextBlock.Foreground = _viewModel.GpuTempBrush;
-        CpuTempTextBlock.Text = _viewModel.CpuTempText;
-        CpuTempTextBlock.Foreground = _viewModel.CpuTempBrush;
-        CpuFreqTextBlock.Text = _viewModel.CpuFreqText;
-        RamTextBlock.Text = _viewModel.RamText;
-        RamTextBlock.Foreground = _viewModel.RamBrush;
-        VramTextBlock.Text = _viewModel.VramText;
-        VramTextBlock.Foreground = _viewModel.VramBrush;
-        FanTextBlock.Text = _viewModel.FanText;
+        SetTitledText(GpuTextBlock, _viewModel.GpuLine);
+        SetTitledText(CpuTextBlock, _viewModel.CpuLine);
+        SetTitledText(TempTextBlock, _viewModel.GpuTempLine);
+        SetTitledText(CpuTempTextBlock, _viewModel.CpuTempLine);
+        SetTitledText(CpuFreqTextBlock, _viewModel.CpuFreqLine);
+        SetTitledText(RamTextBlock, _viewModel.RamLine);
+        SetTitledText(VramTextBlock, _viewModel.VramLine);
+        SetTitledText(FanTextBlock, _viewModel.FanLine);
         CompactTextBlock.Text = _viewModel.CompactText;
 
         RefreshCpuCoreLines();
         UpdateFrameGraph();
+    }
+
+    /// <summary>Renders a title+value row as two colored Runs: the title in the cycling theme
+    /// color, the value in its own fixed (never themeable) severity color.</summary>
+    private void SetTitledText(TextBlock block, HudViewModel.TitledLine line)
+    {
+        block.Inlines.Clear();
+        block.Inlines.Add(new Run(line.Title) { Foreground = _viewModel.TitleBrush });
+        block.Inlines.Add(new Run(" " + line.Value) { Foreground = line.ValueBrush });
     }
 
     private void RefreshCpuCoreLines()
@@ -114,13 +129,9 @@ public partial class OverlayWindow : Window
 
         foreach (var line in _viewModel.CpuCoreLines)
         {
-            CpuCoresDetailPanel.Children.Add(new System.Windows.Controls.TextBlock
-            {
-                Text = line.Text,
-                Foreground = line.Brush,
-                FontFamily = CpuFreqTextBlock.FontFamily,
-                FontSize = 10
-            });
+            var block = new TextBlock { FontFamily = CpuFreqTextBlock.FontFamily, FontSize = 12 };
+            SetTitledText(block, line);
+            CpuCoresDetailPanel.Children.Add(block);
         }
     }
 
@@ -168,6 +179,14 @@ public partial class OverlayWindow : Window
         // shows up once unlocked, since a locked (and usually click-through) window never
         // gets real mouse-hover from WPF's input system anyway.
         Cursor = _settings.Locked ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.SizeAll;
+
+        // An explicit Cursor on the CPU/GPU TextBlocks wins over the window's own cursor while
+        // the mouse is directly over them -- an I-beam, same as any editable text, is the cue
+        // that clicking there opens the name-edit dialog instead of starting a drag. Only live
+        // while unlocked, same condition that lets the click actually reach this window at all.
+        var nameCursor = _settings.Locked ? null : System.Windows.Input.Cursors.IBeam;
+        CpuTextBlock.Cursor = nameCursor;
+        GpuTextBlock.Cursor = nameCursor;
     }
 
     public void SetCorner(Corner corner)
@@ -274,6 +293,15 @@ public partial class OverlayWindow : Window
             return;
         }
 
+        // Clicking the CPU/GPU row itself opens the name-edit dialog instead of starting a
+        // drag -- checked before anything else so it takes priority over dragging from there.
+        if (ReferenceEquals(e.OriginalSource, CpuTextBlock) || ReferenceEquals(e.OriginalSource, GpuTextBlock))
+        {
+            e.Handled = true;
+            EditName(isGpu: ReferenceEquals(e.OriginalSource, GpuTextBlock));
+            return;
+        }
+
         if (_settings.Mode == Models.HudDisplayMode.Compact)
         {
             // The compact bar always spans the full screen width at the top; there's
@@ -286,6 +314,46 @@ public partial class OverlayWindow : Window
         _dragStartLeft = Left;
         _dragStartTop = Top;
         CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void EditName(bool isGpu)
+    {
+        var title = isGpu ? "Nombre de GPU" : "Nombre de CPU";
+        var currentOverride = isGpu ? _settings.GpuNameOverride : _settings.CpuNameOverride;
+        var autoDetected = isGpu ? _viewModel.LastAutoGpuName : _viewModel.LastAutoCpuName;
+
+        var dialog = new EditNameDialog(title, currentOverride ?? autoDetected ?? string.Empty) { Owner = this };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        if (isGpu)
+        {
+            _settings.GpuNameOverride = dialog.ResultText;
+        }
+        else
+        {
+            _settings.CpuNameOverride = dialog.ResultText;
+        }
+
+        _settings.Save();
+    }
+
+    // Scrolling over the unlocked HUD cycles the title/label text color -- never the telemetry
+    // values themselves, which always keep their fixed severity color (see HudViewModel).
+    private void OnMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_settings.Locked)
+        {
+            return;
+        }
+
+        var count = HudViewModel.TitleColorCount;
+        var delta = e.Delta > 0 ? 1 : -1;
+        _settings.TitleColorIndex = ((_settings.TitleColorIndex + delta) % count + count) % count;
+        _settings.Save();
         e.Handled = true;
     }
 
@@ -348,5 +416,6 @@ public partial class OverlayWindow : Window
         _timer.Stop();
         _aggregator.Dispose();
         NativeMethods.UnregisterToggleVisibilityHotkey(_hwnd);
+        NativeMethods.UnregisterForegroundChangedHook();
     }
 }

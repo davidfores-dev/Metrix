@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Principal;
 using System.Windows;
 using System.Windows.Forms;
+using Metrix.App.Services;
 using Metrix.App.Settings;
 using Application = System.Windows.Application;
 
@@ -57,6 +58,45 @@ public partial class App : Application
         _overlay.Show();
 
         _trayIcon = BuildTrayIcon(_overlay, settings);
+
+        // Fire-and-forget: never delay startup for a network call. Downloads automatically in
+        // the background (per the app's GitHub-only distribution model) but only ever asks
+        // before closing the running app to install it -- never replaces files underneath it.
+        _ = CheckForUpdatesAsync();
+    }
+
+    private async Task CheckForUpdatesAsync()
+    {
+        var update = await UpdateChecker.CheckAsync();
+        if (update is null)
+        {
+            return;
+        }
+
+        var installerPath = await UpdateChecker.DownloadInstallerAsync(update);
+        if (installerPath is null)
+        {
+            return;
+        }
+
+        var result = System.Windows.MessageBox.Show(
+            $"Hay una nueva versión de Metrix (v{update.Version}) y ya se ha descargado.\n\n" +
+            "¿Reiniciar Metrix ahora para instalarla?",
+            "Actualización disponible",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+
+        if (result != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo(installerPath)
+        {
+            Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
+            UseShellExecute = true
+        });
+        Shutdown();
     }
 
     private static void LogCrash(Exception? ex)

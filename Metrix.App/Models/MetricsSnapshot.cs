@@ -3,6 +3,7 @@ namespace Metrix.App.Models;
 public sealed class MetricsSnapshot
 {
     public double CpuUsagePercent { get; set; }
+    public string? CpuName { get; set; }
     public double? CpuTemperatureCelsius { get; set; }
     public double[] CpuCoreFrequenciesMhz { get; set; } = Array.Empty<double>();
 

@@ -25,6 +25,23 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
+    private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    private const uint EventSystemForeground = 0x0003;
+    private const uint WineventOutofcontext = 0x0000;
+
+    // Kept alive as fields so the GC doesn't collect the delegate while the unmanaged hook still
+    // holds a pointer to it (a classic native-interop leak: the hook would eventually call into
+    // freed memory).
+    private static WinEventDelegate? _foregroundChangedDelegate;
+    private static IntPtr _foregroundHook = IntPtr.Zero;
+
     private static readonly IntPtr HwndTopmost = new(-1);
     private const uint SwpNoMove = 0x0002;
     private const uint SwpNoSize = 0x0001;
@@ -57,6 +74,35 @@ internal static class NativeMethods
     /// </summary>
     public static void EnsureTopmost(IntPtr hwnd) =>
         SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+
+    /// <summary>
+    /// Fixes the HUD getting buried the instant a game (or any other window) launches and takes
+    /// the foreground: instead of waiting for the next periodic EnsureTopmost tick (up to
+    /// ~500ms, which reads as "the overlay vanished"), this reclaims the topmost spot the very
+    /// moment any window becomes foreground. SetWinEventHook is a plain accessibility/automation
+    /// API (the same one screen readers use) -- it only *observes* foreground-change
+    /// notifications broadcast by the OS, it does not inject code into or hook the game's own
+    /// process in any way.
+    /// </summary>
+    public static void RegisterForegroundChangedHook(Action onForegroundChanged)
+    {
+        _foregroundChangedDelegate = (_, _, _, _, _, _, _) => onForegroundChanged();
+        _foregroundHook = SetWinEventHook(
+            EventSystemForeground, EventSystemForeground,
+            IntPtr.Zero, _foregroundChangedDelegate,
+            0, 0, WineventOutofcontext);
+    }
+
+    public static void UnregisterForegroundChangedHook()
+    {
+        if (_foregroundHook != IntPtr.Zero)
+        {
+            UnhookWinEvent(_foregroundHook);
+            _foregroundHook = IntPtr.Zero;
+        }
+
+        _foregroundChangedDelegate = null;
+    }
 
     /// <summary>
     /// Makes the window click-through (mouse input passes to whatever is behind it, e.g. the game)

@@ -1,5 +1,6 @@
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace Metrix.App.Services;
 
@@ -52,10 +53,15 @@ public sealed class CpuMetricsService : IDisposable
     private readonly int[][] _physicalCoreThreadIndices;
     private readonly double _baseClockMhz;
 
+    // Read once: the processor model never changes while the app is running, so there's no
+    // reason to hit WMI for it on every tick like the live counters above.
+    public string? Name { get; }
+
     public CpuMetricsService()
     {
         _physicalCoreThreadIndices = DetectPhysicalCoreTopology();
         _baseClockMhz = ReadBaseClockMhz();
+        Name = ReadProcessorName();
     }
 
     public double ReadUsagePercent()
@@ -202,6 +208,44 @@ public sealed class CpuMetricsService : IDisposable
         }
 
         return 0;
+    }
+
+    // Win32_Processor.Name comes back as a marketing string like
+    // "Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz" -- strip the (R)/(TM) legal noise and the
+    // trailing clock speed (already shown live, separately, by ReadPerCoreFrequencyMhz) so the
+    // HUD shows just "Intel Core i7-7700HQ".
+    private static string? ReadProcessorName()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_Processor");
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                if (obj["Name"] is string name && !string.IsNullOrWhiteSpace(name))
+                {
+                    return CleanProcessorName(name);
+                }
+            }
+        }
+        catch
+        {
+            // WMI not available; name stays unknown (null).
+        }
+
+        return null;
+    }
+
+    private static string CleanProcessorName(string rawName)
+    {
+        var cleaned = rawName
+            .Replace("(R)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("(TM)", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("(C)", string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        cleaned = Regex.Replace(cleaned, @"\s*CPU\s*@\s*[\d.]+\s*GHz\s*$", string.Empty, RegexOptions.IgnoreCase);
+        cleaned = Regex.Replace(cleaned, @"\s{2,}", " ");
+
+        return cleaned.Trim();
     }
 
     private static int[][] DetectPhysicalCoreTopology()

@@ -12,6 +12,7 @@ public sealed class MetricsAggregator : IDisposable
     private readonly FrameMetricsService _frame = new();
     private readonly HwInfoCpuTempService _cpuTemp = new();
     private readonly GigabyteBiosTempService _gigabyteCpuTemp = new();
+    private readonly LibreHardwareMonitorCpuTempService _pawnIoCpuTemp = new();
 
     public MetricsAggregator(HudSettings settings)
     {
@@ -27,11 +28,17 @@ public sealed class MetricsAggregator : IDisposable
         var sensors = _gpu.ReadSensors();
 
         // Gigabyte's own BIOS WMI method works standalone (no third-party app needed) but only
-        // exists on Gigabyte boards. HWiNFO's shared memory covers everything else, provided
-        // the user has it running with "Shared Memory Support" enabled -- but that's an actual
-        // dependency on another app, so it's opt-out via settings for machines where the user
-        // doesn't want to bother with it.
+        // exists on Gigabyte boards. PawnIO (opt-in, see UsePawnIoForCpuTemp) covers everything
+        // else that has it installed, for both Intel and AMD, without depending on another app
+        // running -- so it's tried before the HWiNFO fallback, which is an actual dependency on
+        // another app and is opt-out via settings for machines where the user doesn't want to
+        // bother with either.
         var cpuTempCelsius = _gigabyteCpuTemp.ReadCpuTemperatureCelsius();
+        if (cpuTempCelsius is null && _settings.UsePawnIoForCpuTemp)
+        {
+            cpuTempCelsius = _pawnIoCpuTemp.ReadCpuTemperatureCelsius();
+        }
+
         if (cpuTempCelsius is null && _settings.UseHwInfoForCpuTemp)
         {
             cpuTempCelsius = _cpuTemp.ReadCpuTemperatureCelsius();
@@ -40,6 +47,7 @@ public sealed class MetricsAggregator : IDisposable
         return new MetricsSnapshot
         {
             CpuUsagePercent = _cpu.ReadUsagePercent(),
+            CpuName = _cpu.Name,
             CpuTemperatureCelsius = cpuTempCelsius,
             CpuCoreFrequenciesMhz = _cpu.ReadPerCoreFrequencyMhz(),
             GpuUsagePercent = gpuUsage.Percent,
@@ -64,5 +72,6 @@ public sealed class MetricsAggregator : IDisposable
         _frame.Dispose();
         _cpuTemp.Dispose();
         _gigabyteCpuTemp.Dispose();
+        _pawnIoCpuTemp.Dispose();
     }
 }

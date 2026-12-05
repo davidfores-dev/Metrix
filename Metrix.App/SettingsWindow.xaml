@@ -19,8 +19,10 @@
         <CheckBox x:Name="ShowFpsCheck" Content="FPS / frametime / 1% low" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowGpuUsageCheck" Content="Uso de GPU" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuUsageCheck" Content="Uso de CPU" Foreground="White" Margin="0,0,0,4"/>
+        <CheckBox x:Name="ShowHardwareNamesCheck" Content="  - mostrar nombre de CPU/GPU" Foreground="#C0C0C0" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowTempCheck" Content="Temperatura GPU" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuTempCheck" Content="Temperatura CPU" Foreground="White" Margin="0,0,0,4"/>
+        <CheckBox x:Name="UsePawnIoCheck" Content="  - temperatura real via PawnIO (instala un driver firmado)" Foreground="#C0C0C0" Margin="0,0,0,4" Click="OnUsePawnIoClicked"/>
         <CheckBox x:Name="UseHwInfoCheck" Content="  - usar HWiNFO64 como alternativa" Foreground="#C0C0C0" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuFreqCheck" Content="Frecuencia de CPU" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuCoresDetailCheck" Content="  - Detalle por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>

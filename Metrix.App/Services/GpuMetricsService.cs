@@ -25,7 +25,7 @@ public readonly record struct GpuUsageReading(double Percent, string? AdapterNam
 /// 100%, or blend an idle card with the one actually rendering). Instead this groups by
 /// physical adapter (the "phys_N" segment WMI puts in each counter instance's Name) and reports
 /// only whichever adapter currently has the highest 3D usage -- the one actually doing the
-/// work -- along with its friendly name once there's more than one to disambiguate.
+/// work -- along with its friendly name, always, so the HUD shows which GPU that is.
 /// </summary>
 public sealed class GpuMetricsService : IDisposable
 {
@@ -79,7 +79,7 @@ public sealed class GpuMetricsService : IDisposable
 
             var active = perAdapter.OrderByDescending(kv => kv.Value).First();
             var multiple = perAdapter.Count > 1;
-            var name2 = multiple && active.Key < _adapterNamesInOrder.Count ? _adapterNamesInOrder[active.Key] : null;
+            var name2 = active.Key < _adapterNamesInOrder.Count ? _adapterNamesInOrder[active.Key] : null;
 
             return new GpuUsageReading(Math.Clamp(active.Value, 0, 100), name2, multiple);
         }

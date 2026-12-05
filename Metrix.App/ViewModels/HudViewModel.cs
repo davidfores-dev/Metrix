@@ -29,62 +29,20 @@ public sealed class HudViewModel : INotifyPropertyChanged
         _settings = settings;
     }
 
-    private string _cpuText = "CPU --%";
-    public string CpuText { get => _cpuText; private set => SetField(ref _cpuText, value); }
-
-    private string _gpuText = "GPU --%";
-    public string GpuText { get => _gpuText; private set => SetField(ref _gpuText, value); }
-
-    private string _ramText = "RAM --";
-    public string RamText { get => _ramText; private set => SetField(ref _ramText, value); }
-
-    private string _vramText = "VRAM --";
-    public string VramText { get => _vramText; private set => SetField(ref _vramText, value); }
-
-    private string _tempText = "GPU temp: N/D";
-    public string TempText { get => _tempText; private set => SetField(ref _tempText, value); }
-
-    private string _fanText = "GPU fan: N/D";
-    public string FanText { get => _fanText; private set => SetField(ref _fanText, value); }
-
-    private string _fpsText = "FPS --";
-    public string FpsText { get => _fpsText; private set => SetField(ref _fpsText, value); }
-
-    private string _frameTimeText = string.Empty;
-    public string FrameTimeText { get => _frameTimeText; private set => SetField(ref _frameTimeText, value); }
-
-    private string _cpuFreqText = "CPU clock: N/D";
-    public string CpuFreqText { get => _cpuFreqText; private set => SetField(ref _cpuFreqText, value); }
-
-    private string _cpuTempText = "CPU temp: N/D";
-    public string CpuTempText { get => _cpuTempText; private set => SetField(ref _cpuTempText, value); }
-
-    // One line per physical core (never per logical thread), top to bottom, like Afterburner's
-    // OSD -- populated only when the user enables the per-core breakdown.
-    public ObservableCollection<CoreLine> CpuCoreLines { get; } = new();
-
-    private string _compactText = string.Empty;
-    public string CompactText { get => _compactText; private set => SetField(ref _compactText, value); }
-
-    // Color-coded by severity so a glance tells you if something needs attention, the same way
-    // MSI Afterburner's OSD does: green = fine, yellow = getting warm/busy, red = pay attention.
-    private static readonly SolidColorBrush GoodBrush = new(Color.FromRgb(0x7C, 0xFC, 0x00));
-    private static readonly SolidColorBrush WarnBrush = new(Color.FromRgb(0xFF, 0xD2, 0x4D));
-    private static readonly SolidColorBrush HotBrush = new(Color.FromRgb(0xFF, 0x50, 0x50));
-    // No gray, and no plain white either -- pale colors wash out against a bright game scene.
-    // Severity-less metrics (clock, cores, VRAM when its total is unknown) get a real
-    // saturated accent color instead.
-    private static readonly SolidColorBrush NeutralBrush = new(Color.FromRgb(0x29, 0xB6, 0xF6));
-    private static readonly SolidColorBrush InfoBrush = new(Color.FromRgb(0x29, 0xB6, 0xF6));
-
-    static HudViewModel()
+    private static SolidColorBrush Freeze(SolidColorBrush brush)
     {
-        GoodBrush.Freeze();
-        WarnBrush.Freeze();
-        HotBrush.Freeze();
-        NeutralBrush.Freeze();
-        InfoBrush.Freeze();
+        brush.Freeze();
+        return brush;
     }
+
+    // Severity colors are fixed -- never themeable, on explicit request: the whole point of a
+    // glance telling you something needs attention (green = fine, amber = busy/warm, red =
+    // alarm) breaks if the reading's own color can be changed to something that doesn't mean
+    // that anymore. Only each row's static title/label text is themeable -- see TitleBrush.
+    private static readonly Brush GoodBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x7C, 0xFC, 0x00)));
+    private static readonly Brush WarnBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xD2, 0x4D)));
+    private static readonly Brush HotBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x50, 0x50)));
+    private static readonly Brush NeutralBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x29, 0xB6, 0xF6)));
 
     private static Brush UsageBrush(double percent) => percent switch
     {
@@ -101,86 +59,164 @@ public sealed class HudViewModel : INotifyPropertyChanged
         _ => GoodBrush
     };
 
-    private Brush _cpuBrush = GoodBrush;
-    public Brush CpuBrush { get => _cpuBrush; private set => SetField(ref _cpuBrush, value); }
+    // The one themeable color: applied only to each row's title/label (e.g. "CPU", "GPU temp"),
+    // cycled with the mouse wheel over the unlocked HUD (see OverlayWindow.OnMouseWheel). Never
+    // applied to a telemetry value -- those always keep their fixed severity/neutral color above.
+    private static readonly Color[] TitleColors =
+    {
+        Color.FromRgb(0xFF, 0xFF, 0xFF), // blanco (por defecto)
+        Color.FromRgb(0x29, 0xB6, 0xF6), // azul
+        Color.FromRgb(0x00, 0xE5, 0xFF), // cian
+        Color.FromRgb(0xFF, 0xB7, 0x4D), // naranja
+        Color.FromRgb(0xAB, 0x47, 0xBC), // violeta
+        Color.FromRgb(0xFF, 0x80, 0xAB), // rosa
+        Color.FromRgb(0xAE, 0xEA, 0x00), // lima
+    };
 
-    private Brush _gpuBrush = GoodBrush;
-    public Brush GpuBrush { get => _gpuBrush; private set => SetField(ref _gpuBrush, value); }
+    public static int TitleColorCount => TitleColors.Length;
 
-    private Brush _gpuTempBrush = NeutralBrush;
-    public Brush GpuTempBrush { get => _gpuTempBrush; private set => SetField(ref _gpuTempBrush, value); }
+    private int _appliedTitleColorIndex = -1;
+    private Brush _titleBrush = Freeze(new SolidColorBrush(TitleColors[0]));
+    public Brush TitleBrush { get => _titleBrush; private set => SetField(ref _titleBrush, value); }
 
-    private Brush _cpuTempBrush = NeutralBrush;
-    public Brush CpuTempBrush { get => _cpuTempBrush; private set => SetField(ref _cpuTempBrush, value); }
+    private void ApplyTitleColorIfChanged()
+    {
+        var index = Math.Clamp(_settings.TitleColorIndex, 0, TitleColors.Length - 1);
+        if (index == _appliedTitleColorIndex)
+        {
+            return;
+        }
 
-    private Brush _ramBrush = GoodBrush;
-    public Brush RamBrush { get => _ramBrush; private set => SetField(ref _ramBrush, value); }
+        _appliedTitleColorIndex = index;
+        TitleBrush = Freeze(new SolidColorBrush(TitleColors[index]));
+    }
 
-    private Brush _vramBrush = GoodBrush;
-    public Brush VramBrush { get => _vramBrush; private set => SetField(ref _vramBrush, value); }
+    // Every metric row is Title (static label, themeable) + Value (the reading, fixed severity
+    // color) -- see OverlayWindow.RefreshDisplay, which renders each pair as two colored Runs
+    // inside one TextBlock.
+    public sealed record TitledLine(string Title, string Value, Brush ValueBrush);
 
-    public sealed record CoreLine(string Text, Brush Brush);
+    private TitledLine _fpsLine = new("FPS", "--", NeutralBrush);
+    public TitledLine FpsLine { get => _fpsLine; private set => SetField(ref _fpsLine, value); }
+
+    private string _frameTimeText = string.Empty;
+    public string FrameTimeText { get => _frameTimeText; private set => SetField(ref _frameTimeText, value); }
+
+    private TitledLine _gpuLine = new("GPU", "--%", GoodBrush);
+    public TitledLine GpuLine { get => _gpuLine; private set => SetField(ref _gpuLine, value); }
+
+    private TitledLine _cpuLine = new("CPU", "--%", GoodBrush);
+    public TitledLine CpuLine { get => _cpuLine; private set => SetField(ref _cpuLine, value); }
+
+    private TitledLine _gpuTempLine = new("GPU temp", "N/D", NeutralBrush);
+    public TitledLine GpuTempLine { get => _gpuTempLine; private set => SetField(ref _gpuTempLine, value); }
+
+    private TitledLine _cpuTempLine = new("CPU temp", "N/D", NeutralBrush);
+    public TitledLine CpuTempLine { get => _cpuTempLine; private set => SetField(ref _cpuTempLine, value); }
+
+    private TitledLine _cpuFreqLine = new("CPU clock", "N/D", NeutralBrush);
+    public TitledLine CpuFreqLine { get => _cpuFreqLine; private set => SetField(ref _cpuFreqLine, value); }
+
+    private TitledLine _ramLine = new("RAM", "--", GoodBrush);
+    public TitledLine RamLine { get => _ramLine; private set => SetField(ref _ramLine, value); }
+
+    private TitledLine _vramLine = new("VRAM", "--", GoodBrush);
+    public TitledLine VramLine { get => _vramLine; private set => SetField(ref _vramLine, value); }
+
+    private TitledLine _fanLine = new("GPU fan", "N/D", NeutralBrush);
+    public TitledLine FanLine { get => _fanLine; private set => SetField(ref _fanLine, value); }
+
+    // One line per physical core (never per logical thread), top to bottom, like Afterburner's
+    // OSD -- populated only when the user enables the per-core breakdown.
+    public ObservableCollection<TitledLine> CpuCoreLines { get; } = new();
+
+    private string _compactText = string.Empty;
+    public string CompactText { get => _compactText; private set => SetField(ref _compactText, value); }
+
+    // Raw, un-overridden names as last auto-detected -- OverlayWindow.EditName reads these to
+    // pre-fill the edit dialog with "what Metrix would show" even while an override is active.
+    public string? LastAutoCpuName { get; private set; }
+    public string? LastAutoGpuName { get; private set; }
 
     public void Tick()
     {
+        ApplyTitleColorIfChanged();
+
         var snapshot = _aggregator.ReadSnapshot();
 
-        CpuText = $"CPU {snapshot.CpuUsagePercent:0}%";
-        GpuText = snapshot.GpuActiveAdapterName is { } adapterName
-            ? $"GPU ({adapterName}) {snapshot.GpuUsagePercent:0}%"
-            : $"GPU {snapshot.GpuUsagePercent:0}%";
-        CpuBrush = UsageBrush(snapshot.CpuUsagePercent);
-        GpuBrush = UsageBrush(snapshot.GpuUsagePercent);
+        LastAutoCpuName = snapshot.CpuName;
+        LastAutoGpuName = snapshot.GpuActiveAdapterName;
+
+        var effectiveCpuName = !string.IsNullOrWhiteSpace(_settings.CpuNameOverride)
+            ? _settings.CpuNameOverride
+            : snapshot.CpuName;
+        var effectiveGpuName = !string.IsNullOrWhiteSpace(_settings.GpuNameOverride)
+            ? _settings.GpuNameOverride
+            : snapshot.GpuActiveAdapterName;
+
+        // Shared by every CPU/GPU-titled row below (usage, temp, clock) so the model name
+        // doesn't have to be repeated per-metric -- one override edited once covers all of them.
+        // Gated by ShowHardwareNames (Settings checkbox): detection still runs either way (the
+        // click-to-edit dialog needs LastAutoCpuName/GpuName regardless), only the label itself
+        // is hidden when turned off.
+        var cpuLabel = _settings.ShowHardwareNames && effectiveCpuName is { } cpuName ? $" ({cpuName})" : string.Empty;
+        var gpuLabel = _settings.ShowHardwareNames && effectiveGpuName is { } gpuName ? $" ({gpuName})" : string.Empty;
+
+        CpuLine = new TitledLine($"CPU{cpuLabel}", $"{snapshot.CpuUsagePercent:0}%", UsageBrush(snapshot.CpuUsagePercent));
+        GpuLine = new TitledLine($"GPU{gpuLabel}", $"{snapshot.GpuUsagePercent:0}%", UsageBrush(snapshot.GpuUsagePercent));
 
         // The real, usable total is always a little under the marketed capacity (reserved
         // firmware/BIOS memory for RAM, driver-reserved VRAM) -- rounding it to the nearest
         // whole GB shows the number on the box ("16", "12") instead of the slightly-off raw
         // one ("15.9", "11.8").
-        RamText = $"RAM {snapshot.RamUsedMb / 1024.0:0.0} / {Math.Round(snapshot.RamTotalMb / 1024.0):0} GB";
-        RamBrush = snapshot.RamTotalMb > 0 ? UsageBrush(100.0 * snapshot.RamUsedMb / snapshot.RamTotalMb) : InfoBrush;
+        var ramValue = $"{snapshot.RamUsedMb / 1024.0:0.0} / {Math.Round(snapshot.RamTotalMb / 1024.0):0} GB";
+        var ramBrush = snapshot.RamTotalMb > 0 ? UsageBrush(100.0 * snapshot.RamUsedMb / snapshot.RamTotalMb) : NeutralBrush;
+        RamLine = new TitledLine("RAM", ramValue, ramBrush);
 
-        VramText = snapshot.GpuVramTotalMb > 0
-            ? $"VRAM {snapshot.GpuVramUsedMb / 1024.0:0.0} / {Math.Round(snapshot.GpuVramTotalMb / 1024.0):0} GB"
-            : $"VRAM {snapshot.GpuVramUsedMb / 1024.0:0.0} GB";
-        VramBrush = snapshot.GpuVramTotalMb > 0 ? UsageBrush(100.0 * snapshot.GpuVramUsedMb / snapshot.GpuVramTotalMb) : InfoBrush;
+        var vramValue = snapshot.GpuVramTotalMb > 0
+            ? $"{snapshot.GpuVramUsedMb / 1024.0:0.0} / {Math.Round(snapshot.GpuVramTotalMb / 1024.0):0} GB"
+            : $"{snapshot.GpuVramUsedMb / 1024.0:0.0} GB";
+        var vramBrush = snapshot.GpuVramTotalMb > 0 ? UsageBrush(100.0 * snapshot.GpuVramUsedMb / snapshot.GpuVramTotalMb) : NeutralBrush;
+        VramLine = new TitledLine("VRAM", vramValue, vramBrush);
 
-        TempText = snapshot.GpuTemperatureCelsius.HasValue
-            ? $"GPU temp {snapshot.GpuTemperatureCelsius:0}C"
-            : "GPU temp: N/D";
-        GpuTempBrush = TempBrush(snapshot.GpuTemperatureCelsius);
+        GpuTempLine = new TitledLine(
+            $"GPU temp{gpuLabel}",
+            snapshot.GpuTemperatureCelsius.HasValue ? $"{snapshot.GpuTemperatureCelsius:0}C" : "N/D",
+            TempBrush(snapshot.GpuTemperatureCelsius));
 
-        CpuTempText = snapshot.CpuTemperatureCelsius.HasValue
-            ? $"CPU temp {snapshot.CpuTemperatureCelsius:0}C"
-            : "CPU temp: N/D";
-        CpuTempBrush = TempBrush(snapshot.CpuTemperatureCelsius);
+        CpuTempLine = new TitledLine(
+            $"CPU temp{cpuLabel}",
+            snapshot.CpuTemperatureCelsius.HasValue ? $"{snapshot.CpuTemperatureCelsius:0}C" : "N/D",
+            TempBrush(snapshot.CpuTemperatureCelsius));
 
-        FanText = snapshot.GpuFanRpm.HasValue
-            ? $"GPU fan {snapshot.GpuFanRpm:0} RPM"
-            : "GPU fan: N/D";
+        FanLine = new TitledLine(
+            "GPU fan",
+            snapshot.GpuFanRpm.HasValue ? $"{snapshot.GpuFanRpm:0} RPM" : "N/D",
+            NeutralBrush);
 
         CpuCoreLines.Clear();
         if (snapshot.CpuCoreFrequenciesMhz.Length > 0)
         {
-            CpuFreqText = $"CPU clock {snapshot.CpuCoreFrequenciesMhz.Average():0} MHz";
+            CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", $"{snapshot.CpuCoreFrequenciesMhz.Average():0} MHz", NeutralBrush);
 
             if (_settings.ShowCpuCoresDetail)
             {
                 for (var i = 0; i < snapshot.CpuCoreFrequenciesMhz.Length; i++)
                 {
                     var mhz = snapshot.CpuCoreFrequenciesMhz[i];
-                    CpuCoreLines.Add(new CoreLine($"Core {i}: {mhz:0} MHz", InfoBrush));
+                    CpuCoreLines.Add(new TitledLine($"Core {i}", $"{mhz:0} MHz", NeutralBrush));
                 }
             }
         }
         else
         {
-            CpuFreqText = "CPU clock: N/D";
+            CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", "N/D", NeutralBrush);
         }
 
         bool frameAvailable = snapshot.FrameMetricsAvailable;
         if (frameAvailable)
         {
-            FpsText = $"FPS {snapshot.Fps:0}  (1% low {snapshot.Fps1PercentLow:0})";
+            FpsLine = new TitledLine("FPS", $"{snapshot.Fps:0}  (1% low {snapshot.Fps1PercentLow:0})", GoodBrush);
             FrameTimeText = $"{snapshot.FrameTimeMs:0.0} ms";
 
             FrameTimeHistory.Add(snapshot.FrameTimeMs);
@@ -191,7 +227,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         }
         else
         {
-            FpsText = "FPS: ejecuta como administrador";
+            FpsLine = new TitledLine("FPS", "ejecuta como administrador", NeutralBrush);
             FrameTimeText = string.Empty;
         }
 

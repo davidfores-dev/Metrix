@@ -40,6 +40,27 @@ public sealed class HudSettings
     public bool ShowTemp { get; set; } = true;
     public bool ShowCpuTemp { get; set; } = true;
     public bool UseHwInfoForCpuTemp { get; set; } = true;
+
+    // Toggles the "(model name)" label on the CPU/GPU usage, temp and clock rows. On by
+    // default; this just lets whoever doesn't want it turn it off without losing the detection
+    // itself (the name is still read, just not displayed -- see HudViewModel.Tick).
+    public bool ShowHardwareNames { get; set; } = true;
+
+    // Off by default: unlike every other source in this app, this one needs a driver (PawnIO)
+    // installed on the machine. Only turned on from Settings, with an explicit install prompt --
+    // see SettingsWindow and PawnIoInstaller.
+    public bool UsePawnIoForCpuTemp { get; set; } = false;
+
+    // Null = show the auto-detected name. Set by clicking the CPU/GPU row while unlocked
+    // (OverlayWindow.EditName) -- lets the user override it if they don't like the raw
+    // WMI/driver string (or the laptop's dGPU/iGPU naming is confusing them).
+    public string? CpuNameOverride { get; set; }
+    public string? GpuNameOverride { get; set; }
+
+    // Cycled with the mouse wheel over the unlocked HUD (see OverlayWindow.OnMouseWheel) --
+    // picks one of HudViewModel.TitleColors. Only recolors each row's static title/label text
+    // (e.g. "CPU", "GPU temp"); telemetry values always keep their fixed severity color.
+    public int TitleColorIndex { get; set; } = 0;
     public bool ShowCpuFrequency { get; set; } = true;
     public bool ShowCpuCoresDetail { get; set; } = false;
     public bool ShowRam { get; set; } = true;
