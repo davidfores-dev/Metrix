@@ -30,7 +30,6 @@ public partial class SettingsWindow : Window
         ShowTempCheck.IsChecked = settings.ShowTemp;
         ShowCpuTempCheck.IsChecked = settings.ShowCpuTemp;
         UsePawnIoCheck.IsChecked = settings.UsePawnIoForCpuTemp;
-        UseHwInfoCheck.IsChecked = settings.UseHwInfoForCpuTemp;
         ShowCpuFreqCheck.IsChecked = settings.ShowCpuFrequency;
         ShowCpuCoresDetailCheck.IsChecked = settings.ShowCpuCoresDetail;
         ShowCpuCoreUsageCheck.IsChecked = settings.ShowCpuCoreUsage;
@@ -90,7 +89,6 @@ public partial class SettingsWindow : Window
         _settings.ShowTemp = ShowTempCheck.IsChecked == true;
         _settings.ShowCpuTemp = ShowCpuTempCheck.IsChecked == true;
         _settings.UsePawnIoForCpuTemp = UsePawnIoCheck.IsChecked == true;
-        _settings.UseHwInfoForCpuTemp = UseHwInfoCheck.IsChecked == true;
         _settings.ShowCpuFrequency = ShowCpuFreqCheck.IsChecked == true;
         _settings.ShowCpuCoresDetail = ShowCpuCoresDetailCheck.IsChecked == true;
         _settings.ShowCpuCoreUsage = ShowCpuCoreUsageCheck.IsChecked == true;

@@ -33,7 +33,7 @@ public sealed class GpuMetricsService : IDisposable
 
     private readonly double _totalVramMb;
     private readonly IGpuSensorProvider? _sensorProvider;
-    private readonly IReadOnlyList<string> _adapterNamesInOrder;
+    private readonly IReadOnlyList<string?> _adapterNamesInOrder;
 
     // Read once: which vendor's card is installed never changes while the app is running --
     // used only to pick the HUD's per-vendor title color (see HudViewModel).
@@ -74,6 +74,15 @@ public sealed class GpuMetricsService : IDisposable
                 }
 
                 var physIndex = ExtractPhysIndex(name);
+                if (!IsRealGpuIndex(physIndex))
+                {
+                    // Not a real PCI graphics card -- a virtual display adapter (e.g. Meta Quest
+                    // Link's "Meta Virtual Monitor") still gets its own phys_N slot here even
+                    // when no headset is connected. Counting it made a single-GPU system look
+                    // like it had a second card, and could even get picked as "the active one".
+                    continue;
+                }
+
                 perAdapter[physIndex] = perAdapter.GetValueOrDefault(physIndex) + value;
             }
 
@@ -115,6 +124,11 @@ public sealed class GpuMetricsService : IDisposable
                 }
 
                 var physIndex = ExtractPhysIndex(name);
+                if (!IsRealGpuIndex(physIndex))
+                {
+                    continue;
+                }
+
                 perAdapter[physIndex] = perAdapter.GetValueOrDefault(physIndex) + value;
             }
 
@@ -151,20 +165,35 @@ public sealed class GpuMetricsService : IDisposable
         return match.Success && int.TryParse(match.Groups[1].Value, out var index) ? index : 0;
     }
 
+    // A "phys_N" slot only counts as a real GPU if that position in the adapter list is a
+    // real PCI card (see ReadAdapterNamesInOrder). Virtual adapters keep their slot (as null)
+    // instead of being removed, so every other adapter's index stays correctly aligned.
+    private bool IsRealGpuIndex(int physIndex) =>
+        physIndex >= 0 && physIndex < _adapterNamesInOrder.Count && _adapterNamesInOrder[physIndex] is not null;
+
     // Best-effort name lookup: WMI's GPU performance counters only give a "phys_N" index, with
     // no documented, reliable way to map that back to a friendly adapter name without pulling
     // in DXGI/COM interop. Win32_VideoController's enumeration order matches "phys_N" in
     // practice on every system tested so far, but this is an assumption worth re-checking once
     // a second real GPU (e.g. an eGPU) is actually installed to confirm against.
-    private static IReadOnlyList<string> ReadAdapterNamesInOrder()
+    //
+    // Virtual/software display adapters (e.g. Meta Quest Link's "Meta Virtual Monitor") also
+    // get their own "phys_N" slot in the performance counters even when idle, and would
+    // otherwise be mistaken for a second real GPU. Win32_VideoController's PNPDeviceID starts
+    // with "PCI\" only for adapters actually sitting on the PCI bus (real graphics cards);
+    // anything else is a virtual adapter, kept as a null placeholder so every real adapter's
+    // index stays aligned with its "phys_N" slot.
+    private static IReadOnlyList<string?> ReadAdapterNamesInOrder()
     {
-        var names = new List<string>();
+        var names = new List<string?>();
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT Name FROM Win32_VideoController");
+            using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID FROM Win32_VideoController");
             foreach (ManagementObject obj in searcher.Get())
             {
-                names.Add(obj["Name"] as string ?? "GPU");
+                var pnpDeviceId = obj["PNPDeviceID"] as string ?? string.Empty;
+                var isRealGpu = pnpDeviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase);
+                names.Add(isRealGpu ? (obj["Name"] as string ?? "GPU") : null);
             }
         }
         catch

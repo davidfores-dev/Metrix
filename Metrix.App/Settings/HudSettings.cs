@@ -39,7 +39,6 @@ public sealed class HudSettings
     public bool ShowCpuUsage { get; set; } = true;
     public bool ShowTemp { get; set; } = true;
     public bool ShowCpuTemp { get; set; } = true;
-    public bool UseHwInfoForCpuTemp { get; set; } = true;
 
     // Toggles the "(model name)" label on the CPU/GPU usage, temp and clock rows. On by
     // default; this just lets whoever doesn't want it turn it off without losing the detection

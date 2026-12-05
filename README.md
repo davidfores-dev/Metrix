@@ -13,7 +13,7 @@ jugar con la información encima sin arriesgarse a un ban de anticheat.
 | Uso de GPU | % de uso del adaptador activo, con su nombre si hay más de una GPU |
 | Uso de CPU | % global |
 | Temperatura de GPU y ventilador | Del driver del fabricante |
-| Temperatura de CPU | Sin depender de HWiNFO (ver abajo) |
+| Temperatura de CPU | Sin depender de ninguna otra app abierta (ver abajo) |
 | Reloj de CPU | Uno por **núcleo físico** (no por hilo), en tiempo real, igual que HWiNFO |
 | RAM / VRAM | Usado / total |
 
@@ -59,19 +59,20 @@ tiempo real exige `SeSystemProfilePrivilege` — es un requisito del propio Wind
 tiene relación con el anticheat (PresentMon/RTSS tienen la misma exigencia). Sin
 elevación, esa fila del HUD simplemente lo indica y el resto de datos funciona igual.
 
-## Temperatura de CPU sin HWiNFO
+## Temperatura de CPU
 
 La fuente principal es una consulta WMI a la propia BIOS de las placas Gigabyte
 (`GSA1_ACPIMethod.ZFCGetCurrentTemp`, entrada 2), la misma que usa Gigabyte Control
-Center — verificada con hardware real (Ryzen 3700X en una X570 I AORUS PRO WIFI).
-No depende de tener HWiNFO64 abierto.
+Center — verificada con hardware real (Ryzen 3700X en una X570 I AORUS PRO WIFI). No
+depende de ninguna otra app abierta.
 
-Si esa consulta no está disponible (otra placa, otro fabricante), y la opción
-"usar HWiNFO64 como alternativa" está activada en Settings, se cae a leer la memoria
-compartida que expone HWiNFO64 (`Global\HWiNFO_SENS_SM2`) cuando está en ejecución con
-"Shared Memory Support" activado — HWiNFO64 ya asume ese riesgo con su propio driver;
-Metrix solo lee los datos que ya publica, sin cargar nada propio. Si ninguna de las dos
-fuentes está disponible, se muestra "N/D" en vez de un dato inventado.
+Si esa consulta no está disponible (otra placa, otro fabricante), y la opción "temperatura
+real via PawnIO" está activada en Settings, se usa PawnIO (github.com/namazso/PawnIO), un
+controlador firmado y de código abierto que solo permite lecturas puntuales de los
+registros térmicos del procesador — se instala aparte, de forma explícita y visible (el
+usuario ve el instalador oficial y lo completa él mismo), nunca en silencio ni empaquetado
+dentro de Metrix. Si ninguna de las dos fuentes está disponible, se muestra "N/D" en vez
+de un dato inventado.
 
 ## Soporte multi-fabricante / multi-GPU
 
@@ -109,7 +110,8 @@ Metrix.App/
     GpuMetricsService.cs         % y VRAM del adaptador activo, multi-GPU
     FrameMetricsService.cs       FPS/frametime/1% low vía ETW
     GigabyteBiosTempService.cs   Temperatura de CPU vía WMI de la BIOS Gigabyte
-    HwInfoCpuTempService.cs      Temperatura de CPU vía memoria compartida de HWiNFO64 (alternativa)
+    LibreHardwareMonitorCpuTempService.cs  Temperatura real de CPU vía PawnIO (opt-in)
+    PawnIoInstaller.cs           Descarga e inicia el instalador oficial firmado de PawnIO
     Gpu/                          Un proveedor de temp/fan por fabricante de GPU
   ViewModels/HudViewModel.cs      Texto y color de cada dato, por severidad
   Settings/HudSettings.cs         Todo lo configurable, persistido en %AppData%\Metrix

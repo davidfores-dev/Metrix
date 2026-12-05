@@ -10,7 +10,6 @@ public sealed class MetricsAggregator : IDisposable
     private readonly MemoryMetricsService _memory = new();
     private readonly GpuMetricsService _gpu = new();
     private readonly FrameMetricsService _frame = new();
-    private readonly HwInfoCpuTempService _cpuTemp = new();
     private readonly GigabyteBiosTempService _gigabyteCpuTemp = new();
     private readonly LibreHardwareMonitorCpuTempService _pawnIoCpuTemp = new();
 
@@ -30,18 +29,11 @@ public sealed class MetricsAggregator : IDisposable
         // Gigabyte's own BIOS WMI method works standalone (no third-party app needed) but only
         // exists on Gigabyte boards. PawnIO (opt-in, see UsePawnIoForCpuTemp) covers everything
         // else that has it installed, for both Intel and AMD, without depending on another app
-        // running -- so it's tried before the HWiNFO fallback, which is an actual dependency on
-        // another app and is opt-out via settings for machines where the user doesn't want to
-        // bother with either.
+        // running.
         var cpuTempCelsius = _gigabyteCpuTemp.ReadCpuTemperatureCelsius();
         if (cpuTempCelsius is null && _settings.UsePawnIoForCpuTemp)
         {
             cpuTempCelsius = _pawnIoCpuTemp.ReadCpuTemperatureCelsius();
-        }
-
-        if (cpuTempCelsius is null && _settings.UseHwInfoForCpuTemp)
-        {
-            cpuTempCelsius = _cpuTemp.ReadCpuTemperatureCelsius();
         }
 
         return new MetricsSnapshot
@@ -73,7 +65,6 @@ public sealed class MetricsAggregator : IDisposable
         _cpu.Dispose();
         _gpu.Dispose();
         _frame.Dispose();
-        _cpuTemp.Dispose();
         _gigabyteCpuTemp.Dispose();
         _pawnIoCpuTemp.Dispose();
     }

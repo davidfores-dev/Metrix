@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
 using SolidColorBrush = System.Windows.Media.SolidColorBrush;
@@ -49,10 +50,15 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // CPU vendor's color; every GPU-related row (usage, temp, fan, and VRAM, since it's the
     // card's own memory) takes the GPU vendor's color. FPS is fixed green regardless of either.
     private static readonly Brush IntelBlueBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x00, 0x71, 0xC5)));
-    private static readonly Brush RyzenOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xB7, 0x4D)));
-    private static readonly Brush RyzenLightOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xCC, 0x80)));
+    private static readonly Brush RyzenOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFD, 0x63, 0x00)));
+    private static readonly Brush RyzenLightOrangeBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0xA3, 0x66)));
     private static readonly Brush NvidiaGreenBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x76, 0xB9, 0x00)));
     private static readonly Brush AmdRedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xED, 0x1C, 0x24)));
+    // A light sub-tone of AMD red for GPU *values* -- not reused from HotBrush (#FF5050), which
+    // stays reserved strictly for a genuine temperature alarm; this is pinker/more rose so the
+    // two don't get confused for each other. Replaces falling back to NeutralBrush's blue, which
+    // visually clashed sitting right next to the red AMD GPU title.
+    private static readonly Brush AmdLightRedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x64, 0x82)));
 
     private static Brush CpuTitleBrush(CpuVendor vendor) => vendor switch
     {
@@ -85,11 +91,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
     // Same idea for GPU-related values: a lighter sub-tone of the GPU vendor's title color --
     // GoodBrush is already a lighter tone of NvidiaGreenBrush, so NVIDIA reuses it the same way
-    // Intel reuses NeutralBrush above. AMD GPU values fall back to the neutral sub-blue instead
-    // of a lighter red, since red is reserved strictly for a genuine alarm.
+    // Intel reuses NeutralBrush above. AMD GPU values use AmdLightRedBrush, a lighter rose-red
+    // distinct from both AmdRedBrush (title) and HotBrush (alarm).
     private static Brush GpuValueBrush(GpuVendor vendor) => vendor switch
     {
         GpuVendor.Nvidia => GoodBrush,
+        GpuVendor.Amd => AmdLightRedBrush,
         _ => NeutralBrush
     };
 
@@ -143,10 +150,22 @@ public sealed class HudViewModel : INotifyPropertyChanged
     public string? LastAutoCpuName { get; private set; }
     public string? LastAutoGpuName { get; private set; }
 
-    public void Tick()
+    // _aggregator.ReadSnapshot() runs several synchronous WMI queries (CPU, GPU, VRAM,
+    // sensors) that can each take tens of milliseconds. Running that directly on the UI
+    // thread (as a plain Tick() called from DispatcherTimer.Tick used to) blocked every other
+    // input on that thread for the duration -- most noticeably as lag typing into the
+    // CPU/GPU name-edit text box, since a keystroke arriving mid-read had to wait for the
+    // whole WMI round trip before being processed. Reading the snapshot on a background
+    // thread and only applying the (cheap, string-formatting-only) result back on the UI
+    // thread keeps the UI thread free the entire time WMI is actually blocking.
+    public async Task TickAsync()
     {
-        var snapshot = _aggregator.ReadSnapshot();
+        var snapshot = await Task.Run(_aggregator.ReadSnapshot);
+        ApplyTick(snapshot);
+    }
 
+    private void ApplyTick(MetricsSnapshot snapshot)
+    {
         var cpuTitleBrush = CpuTitleBrush(snapshot.CpuVendor);
         var gpuTitleBrush = GpuTitleBrush(snapshot.GpuVendor);
         var cpuValueBrush = CpuValueBrush(snapshot.CpuVendor);

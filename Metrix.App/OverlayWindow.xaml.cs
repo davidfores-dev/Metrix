@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Threading.Tasks;
 using Metrix.App.Models;
 using Metrix.App.Native;
 using Metrix.App.Services;
@@ -36,7 +37,7 @@ public partial class OverlayWindow : Window
         {
             Interval = TimeSpan.FromMilliseconds(500)
         };
-        _timer.Tick += (_, _) => RefreshDisplay();
+        _timer.Tick += async (_, _) => await RefreshDisplay();
         _timer.Start();
     }
 
@@ -85,14 +86,31 @@ public partial class OverlayWindow : Window
         _settings.Save();
     }
 
-    private void RefreshDisplay()
+    // Guards against two ticks' background WMI reads overlapping if one happens to take
+    // longer than the 500ms interval (slow WMI call, machine under load, etc).
+    private bool _refreshInProgress;
+
+    private async Task RefreshDisplay()
     {
-        if (_settings.Visible)
+        if (_refreshInProgress)
         {
-            NativeMethods.EnsureTopmost(_hwnd);
+            return;
         }
 
-        _viewModel.Tick();
+        _refreshInProgress = true;
+        try
+        {
+            if (_settings.Visible)
+            {
+                NativeMethods.EnsureTopmost(_hwnd);
+            }
+
+            await _viewModel.TickAsync();
+        }
+        finally
+        {
+            _refreshInProgress = false;
+        }
 
         SetTitledText(FpsTextBlock, _viewModel.FpsLine);
         FrameTimeTextBlock.Text = _viewModel.FrameTimeText;

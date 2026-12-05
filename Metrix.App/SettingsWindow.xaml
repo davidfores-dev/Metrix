@@ -23,7 +23,6 @@
         <CheckBox x:Name="ShowTempCheck" Content="Temperatura GPU" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuTempCheck" Content="Temperatura CPU" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="UsePawnIoCheck" Content="  - temperatura real via PawnIO (instala un driver firmado)" Foreground="#C0C0C0" Margin="0,0,0,4" Click="OnUsePawnIoClicked"/>
-        <CheckBox x:Name="UseHwInfoCheck" Content="  - usar HWiNFO64 como alternativa" Foreground="#C0C0C0" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuFreqCheck" Content="Frecuencia de CPU" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuCoresDetailCheck" Content="  - Detalle por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
         <CheckBox x:Name="ShowCpuCoreUsageCheck" Content="    - incluir % de uso por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
