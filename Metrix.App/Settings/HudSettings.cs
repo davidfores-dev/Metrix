@@ -59,6 +59,10 @@ public sealed class HudSettings
 
     public bool ShowCpuFrequency { get; set; } = true;
     public bool ShowCpuCoresDetail { get; set; } = false;
+
+    // Only takes effect alongside ShowCpuCoresDetail -- appends each core's live usage % next
+    // to its clock speed instead of showing clock alone.
+    public bool ShowCpuCoreUsage { get; set; } = false;
     public bool ShowRam { get; set; } = true;
     public bool ShowVram { get; set; } = true;
     public bool ShowFan { get; set; } = true;

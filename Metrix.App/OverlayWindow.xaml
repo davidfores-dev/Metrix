@@ -30,19 +30,18 @@
                         <Polyline x:Name="FrameGraphLine" Stroke="#7CFC00" StrokeThickness="1.2"/>
                     </Canvas>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
-                    <!-- Prioridad 2: uso GPU/CPU (cuello de botella) -->
+                    <!-- Bloque GPU: todo lo de la tarjeta gráfica junto -->
                     <TextBlock x:Name="GpuTextBlock" FontFamily="Consolas" FontSize="13" FontWeight="Bold"/>
-                    <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
-                    <!-- Prioridad 3: temperaturas -->
-                    <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
-                    <!-- Extra: resto de datos -->
-                    <TextBlock x:Name="CpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,1,0,0"/>
-                    <TextBlock x:Name="CpuFreqTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,4,0,0"/>
+                    <!-- Bloque CPU: todo lo del procesador (y la RAM, que es suya) junto -->
+                    <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" FontWeight="Bold"/>
+                    <TextBlock x:Name="CpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="CpuFreqTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
                     <StackPanel x:Name="CpuCoresDetailPanel" Margin="0,1,0,0"/>
-                    <TextBlock x:Name="RamTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,1,0,0"/>
-                    <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,1,0,0"/>
-                    <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,1,0,0"/>
+                    <TextBlock x:Name="RamTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
                 </StackPanel>
             </Grid>
         </Border>

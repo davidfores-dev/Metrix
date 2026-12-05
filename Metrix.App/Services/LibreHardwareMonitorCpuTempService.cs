@@ -40,8 +40,16 @@ public sealed class LibreHardwareMonitorCpuTempService : IDisposable
 
         try
         {
-            _computer ??= new Computer { IsCpuEnabled = true };
-            _computer.Open();
+            // Open() re-enumerates hardware and (re-)establishes the driver session -- calling
+            // it on every tick, not just once, raced with the sensor refresh below often enough
+            // to read back no value at all that tick (the HUD flickering between a real
+            // temperature and "N/D" every ~500ms). Open once, then just Update() from then on,
+            // which is the refresh LibreHardwareMonitorLib actually expects per read.
+            if (_computer is null)
+            {
+                _computer = new Computer { IsCpuEnabled = true };
+                _computer.Open();
+            }
 
             double? best = null;
             foreach (var hardware in _computer.Hardware)

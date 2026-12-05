@@ -150,6 +150,80 @@ public sealed class CpuMetricsService : IDisposable
         }
     }
 
+    /// <summary>
+    /// One live usage % per physical core (same sizing/sibling rules as
+    /// ReadPerCoreFrequencyMhz). Uses the legacy "Processor" WMI class's basic %busy counter --
+    /// exactly what's needed here, unlike the newer "Processor Information" class used above for
+    /// frequency scaling. Queried directly via WMI (out-of-process, inside wmiprvse.exe), not
+    /// through System.Diagnostics.PerformanceCounter -- see the class-level doc comment for why
+    /// that in-process API is avoided entirely in this app.
+    /// </summary>
+    public double[] ReadPerCoreUsagePercent()
+    {
+        if (_physicalCoreThreadIndices.Length == 0)
+        {
+            return Array.Empty<double>();
+        }
+
+        try
+        {
+            var perThreadPercent = ReadPerThreadUsagePercent();
+            if (perThreadPercent.Count == 0)
+            {
+                return Array.Empty<double>();
+            }
+
+            var result = new double[_physicalCoreThreadIndices.Length];
+            for (var coreIndex = 0; coreIndex < _physicalCoreThreadIndices.Length; coreIndex++)
+            {
+                double best = 0;
+                foreach (var threadIndex in _physicalCoreThreadIndices[coreIndex])
+                {
+                    if (perThreadPercent.TryGetValue(threadIndex, out var percent))
+                    {
+                        best = Math.Max(best, percent);
+                    }
+                }
+
+                result[coreIndex] = best;
+            }
+
+            return result;
+        }
+        catch
+        {
+            return Array.Empty<double>();
+        }
+    }
+
+    private static Dictionary<int, double> ReadPerThreadUsagePercent()
+    {
+        var result = new Dictionary<int, double>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name, PercentProcessorTime FROM Win32_PerfFormattedData_PerfOS_Processor");
+
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                var name = obj["Name"] as string;
+                if (name is null || name == "_Total" || !int.TryParse(name, out var threadIndex))
+                {
+                    continue;
+                }
+
+                result[threadIndex] = Math.Clamp(Convert.ToDouble(obj["PercentProcessorTime"]), 0, 100);
+            }
+        }
+        catch
+        {
+            // Leave whatever was collected (possibly nothing); callers treat an empty map as
+            // "unavailable".
+        }
+
+        return result;
+    }
+
     private static Dictionary<int, double> ReadPerThreadPerformancePercent()
     {
         var result = new Dictionary<int, double>();

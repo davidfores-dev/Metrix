@@ -33,6 +33,7 @@ public partial class SettingsWindow : Window
         UseHwInfoCheck.IsChecked = settings.UseHwInfoForCpuTemp;
         ShowCpuFreqCheck.IsChecked = settings.ShowCpuFrequency;
         ShowCpuCoresDetailCheck.IsChecked = settings.ShowCpuCoresDetail;
+        ShowCpuCoreUsageCheck.IsChecked = settings.ShowCpuCoreUsage;
         ShowRamCheck.IsChecked = settings.ShowRam;
         ShowVramCheck.IsChecked = settings.ShowVram;
         ShowFanCheck.IsChecked = settings.ShowFan;
@@ -92,6 +93,7 @@ public partial class SettingsWindow : Window
         _settings.UseHwInfoForCpuTemp = UseHwInfoCheck.IsChecked == true;
         _settings.ShowCpuFrequency = ShowCpuFreqCheck.IsChecked == true;
         _settings.ShowCpuCoresDetail = ShowCpuCoresDetailCheck.IsChecked == true;
+        _settings.ShowCpuCoreUsage = ShowCpuCoreUsageCheck.IsChecked == true;
         _settings.ShowRam = ShowRamCheck.IsChecked == true;
         _settings.ShowVram = ShowVramCheck.IsChecked == true;
         _settings.ShowFan = ShowFanCheck.IsChecked == true;

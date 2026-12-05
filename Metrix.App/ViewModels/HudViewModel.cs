@@ -200,7 +200,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
                 for (var i = 0; i < snapshot.CpuCoreFrequenciesMhz.Length; i++)
                 {
                     var mhz = snapshot.CpuCoreFrequenciesMhz[i];
-                    CpuCoreLines.Add(new TitledLine($"Core {i}", cpuTitleBrush, $"{mhz:0} MHz", NeutralBrush));
+                    var usage = _settings.ShowCpuCoreUsage && i < snapshot.CpuCoreUsagePercent.Length
+                        ? (double?)snapshot.CpuCoreUsagePercent[i]
+                        : null;
+
+                    var value = usage.HasValue ? $"{mhz:0} MHz  {usage:0}%" : $"{mhz:0} MHz";
+                    var valueBrush = usage.HasValue ? UsageBrush(usage.Value) : NeutralBrush;
+                    CpuCoreLines.Add(new TitledLine($"Core {i}", cpuTitleBrush, value, valueBrush));
                 }
             }
         }
