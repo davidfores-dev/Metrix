@@ -128,6 +128,26 @@ public sealed class HudViewModel : INotifyPropertyChanged
     private Brush GpuTempValueBrush(GpuVendor vendor, double? celsius) =>
         celsius >= 85 ? HotBrush : GpuValueBrush(vendor);
 
+    // A second real GPU row (its own name, usage% and VRAM in one line), colored by its own
+    // vendor rather than the primary GPU's -- only built when one is actually working at the
+    // same time as the primary (see MetricsSnapshot.SecondaryGpu); null otherwise, which hides
+    // the row entirely instead of showing an empty/placeholder one.
+    private TitledLine? BuildSecondaryGpuLine(GpuAdapterReading? secondaryGpu, bool showName)
+    {
+        if (secondaryGpu is not { } gpu)
+        {
+            return null;
+        }
+
+        var name = _settings.UseShortHardwareNames ? ShortenHardwareName(gpu.Name) : gpu.Name;
+        var label = showName ? $" ({name})" : string.Empty;
+        var value = gpu.TotalVramMb > 0
+            ? $"{gpu.UsagePercent:0}%  ·  {gpu.UsedVramMb / 1024.0:0.0}/{Math.Round(gpu.TotalVramMb / 1024.0):0}GB"
+            : $"{gpu.UsagePercent:0}%";
+
+        return new TitledLine($"GPU2{label}", GpuTitleBrush(gpu.Vendor), value, GpuValueBrush(gpu.Vendor));
+    }
+
     // Every metric row is Title (static label, brand-colored by vendor) + Value (the reading,
     // fixed severity color) -- see OverlayWindow.RefreshDisplay, which renders each pair as two
     // colored Runs inside one TextBlock.
@@ -162,6 +182,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
     private TitledLine _fanLine = new("GPU fan", NeutralBrush, "N/D", NeutralBrush);
     public TitledLine FanLine { get => _fanLine; private set => SetField(ref _fanLine, value); }
+
+    // Only set when a second real GPU is actively working alongside the primary one (e.g. an
+    // iGPU doing Lossless Scaling's frame generation while the dGPU above renders the game) --
+    // see MetricsSnapshot.SecondaryGpu. Null the vast majority of the time, in which case
+    // OverlayWindow hides the row entirely instead of showing a placeholder.
+    private TitledLine? _secondaryGpuLine;
+    public TitledLine? SecondaryGpuLine { get => _secondaryGpuLine; private set => SetField(ref _secondaryGpuLine, value); }
 
     // One line per physical core (never per logical thread), top to bottom, like Afterburner's
     // OSD -- populated only when the user enables the per-core breakdown.
@@ -227,6 +254,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
         CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush);
         GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush);
+        SecondaryGpuLine = _settings.ShowGpuUsage ? BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.ShowGpuName) : null;
 
         // The real, usable total is always a little under the marketed capacity (reserved
         // firmware/BIOS memory for RAM, driver-reserved VRAM) -- rounding it to the nearest
@@ -256,13 +284,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
         GpuTempLine = new TitledLine(
             $"GPU temp{gpuLabel}",
             gpuTitleBrush,
-            snapshot.GpuTemperatureCelsius.HasValue ? $"{snapshot.GpuTemperatureCelsius:0}C" : "N/D",
+            snapshot.GpuTemperatureCelsius.HasValue ? $"{snapshot.GpuTemperatureCelsius:0}°C" : "N/D",
             GpuTempValueBrush(snapshot.GpuVendor, snapshot.GpuTemperatureCelsius));
 
         CpuTempLine = new TitledLine(
             $"CPU temp{cpuLabel}",
             cpuTitleBrush,
-            snapshot.CpuTemperatureCelsius.HasValue ? $"{snapshot.CpuTemperatureCelsius:0}C" : "N/D",
+            snapshot.CpuTemperatureCelsius.HasValue ? $"{snapshot.CpuTemperatureCelsius:0}°C" : "N/D",
             CpuTempValueBrush(snapshot.CpuVendor, snapshot.CpuTemperatureCelsius));
 
         FanLine = new TitledLine(
@@ -340,6 +368,11 @@ public sealed class HudViewModel : INotifyPropertyChanged
         if (_settings.CompactShowGpuUsage)
         {
             CompactLines.Add(new TitledLine($"GPU{compactGpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush));
+
+            if (BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.CompactShowGpuName) is { } secondaryLine)
+            {
+                CompactLines.Add(secondaryLine);
+            }
         }
 
         if (_settings.CompactShowCpuUsage)
@@ -349,13 +382,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
         if (_settings.CompactShowTemp && snapshot.GpuTemperatureCelsius.HasValue)
         {
-            var value = $"{snapshot.GpuTemperatureCelsius:0}C";
+            var value = $"{snapshot.GpuTemperatureCelsius:0}°C";
             CompactLines.Add(new TitledLine("GPU temp", gpuTitleBrush, value, GpuTempValueBrush(snapshot.GpuVendor, snapshot.GpuTemperatureCelsius)));
         }
 
         if (_settings.CompactShowCpuTemp && snapshot.CpuTemperatureCelsius.HasValue)
         {
-            var value = $"{snapshot.CpuTemperatureCelsius:0}C";
+            var value = $"{snapshot.CpuTemperatureCelsius:0}°C";
             CompactLines.Add(new TitledLine("CPU temp", cpuTitleBrush, value, CpuTempValueBrush(snapshot.CpuVendor, snapshot.CpuTemperatureCelsius)));
         }
 
@@ -372,17 +405,25 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
         if (_settings.CompactShowRam)
         {
+            var compactRamTotalGb = Math.Round(snapshot.RamTotalMb / 1024.0);
             var ramValue = _settings.ShowRamAsFree
-                ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0}GB libres"
+                ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0}/{compactRamTotalGb:0}GB libres"
                 : $"{snapshot.RamUsedMb / 1024.0:0.0}GB";
             CompactLines.Add(new TitledLine("RAM", cpuTitleBrush, ramValue, cpuValueBrush));
         }
 
         if (_settings.CompactShowVram)
         {
-            var vramValue = _settings.ShowVramAsFree && snapshot.GpuVramTotalMb > 0
-                ? $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0}GB libres"
-                : $"{snapshot.GpuVramUsedMb / 1024.0:0.0}GB";
+            string vramValue;
+            if (_settings.ShowVramAsFree && snapshot.GpuVramTotalMb > 0)
+            {
+                var compactVramTotalGb = Math.Round(snapshot.GpuVramTotalMb / 1024.0);
+                vramValue = $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0}/{compactVramTotalGb:0}GB libres";
+            }
+            else
+            {
+                vramValue = $"{snapshot.GpuVramUsedMb / 1024.0:0.0}GB";
+            }
             CompactLines.Add(new TitledLine("VRAM", gpuTitleBrush, vramValue, gpuValueBrush));
         }
 

@@ -23,6 +23,7 @@ public sealed class MetricsAggregator : IDisposable
         var (usedMb, totalMb) = _memory.ReadUsage();
         var gpuUsage = _gpu.ReadUsagePercent();
         var (vramUsedMb, vramTotalMb) = _gpu.ReadVram();
+        var secondaryGpu = _gpu.ReadSecondaryActiveAdapter(gpuUsage.AdapterName);
         var (fps, fps1PercentLow, frameTimeMs) = _frame.ReadFrameStats();
         var sensors = _gpu.ReadSensors();
 
@@ -51,6 +52,7 @@ public sealed class MetricsAggregator : IDisposable
             GpuVramTotalMb = vramTotalMb,
             GpuTemperatureCelsius = sensors.TemperatureCelsius,
             GpuFanRpm = sensors.FanRpm,
+            SecondaryGpu = secondaryGpu,
             RamUsedMb = usedMb,
             RamTotalMb = totalMb,
             Fps = fps,

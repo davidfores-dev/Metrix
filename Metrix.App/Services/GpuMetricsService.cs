@@ -6,6 +6,11 @@ namespace Metrix.App.Services;
 
 public readonly record struct GpuUsageReading(double Percent, string? AdapterName, bool MultipleAdaptersPresent);
 
+// A second real GPU actively doing its own work at the same time as the primary one (e.g. an
+// iGPU running Lossless Scaling's frame generation while a dGPU renders the game) -- see
+// GpuMetricsService.ReadSecondaryActiveAdapter.
+public readonly record struct GpuAdapterReading(string Name, GpuVendor Vendor, double UsagePercent, double UsedVramMb, double TotalVramMb);
+
 /// <summary>
 /// GPU usage and VRAM via WMI's "Win32_PerfFormattedData_GPUPerformanceCounters_*" classes --
 /// the same underlying data Task Manager's Performance tab shows, vendor-agnostic (works the
@@ -30,10 +35,16 @@ public readonly record struct GpuUsageReading(double Percent, string? AdapterNam
 public sealed class GpuMetricsService : IDisposable
 {
     private static readonly Regex PhysIndexPattern = new(@"phys_(\d+)", RegexOptions.Compiled);
+    private static readonly Regex VenDevPattern = new(@"VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
+    // Fallback only, used when the active adapter's index isn't known (e.g. 0% usage that
+    // tick) -- the max VRAM across every real adapter. With two real GPUs installed (dGPU +
+    // iGPU) this can be wrong for whichever one isn't the biggest; _adapterTotalVramMbInOrder
+    // below (matched per-device, not by index) is what ReadVram() actually prefers.
     private readonly double _totalVramMb;
     private readonly IGpuSensorProvider? _sensorProvider;
     private readonly IReadOnlyList<string?> _adapterNamesInOrder;
+    private readonly IReadOnlyList<double> _adapterTotalVramMbInOrder;
 
     // Read once: which vendor's card is installed never changes while the app is running --
     // used only to pick the HUD's per-vendor title color (see HudViewModel).
@@ -41,8 +52,8 @@ public sealed class GpuMetricsService : IDisposable
 
     public GpuMetricsService()
     {
-        _adapterNamesInOrder = ReadAdapterNamesInOrder();
-        _totalVramMb = ReadTotalVramMb();
+        (_adapterNamesInOrder, _adapterTotalVramMbInOrder) = ReadAdapterInfoInOrder();
+        _totalVramMb = _adapterTotalVramMbInOrder.Count > 0 ? _adapterTotalVramMbInOrder.Max() : 0;
         _sensorProvider = GpuSensorProviderFactory.CreateForDetectedVendor();
         Vendor = GpuVendorDetector.DetectPrimaryVendor();
     }
@@ -54,12 +65,117 @@ public sealed class GpuMetricsService : IDisposable
 
     public GpuUsageReading ReadUsagePercent()
     {
+        var perAdapter = ReadPerAdapterUsage3DPercent();
+        if (perAdapter.Count == 0)
+        {
+            return new GpuUsageReading(0, null, false);
+        }
+
+        var active = perAdapter.OrderByDescending(kv => kv.Value).First();
+        var multiple = perAdapter.Count > 1;
+        var name = active.Key < _adapterNamesInOrder.Count ? _adapterNamesInOrder[active.Key] : null;
+
+        return new GpuUsageReading(Math.Clamp(active.Value, 0, 100), name, multiple);
+    }
+
+    public (double usedMb, double totalMb) ReadVram()
+    {
+        var usagePerAdapter = ReadPerAdapterUsage3DPercent();
+        var activePhysIndex = -1;
+        if (usagePerAdapter.Count > 0)
+        {
+            var active = usagePerAdapter.OrderByDescending(kv => kv.Value).First();
+            if (active.Key < _adapterNamesInOrder.Count && _adapterNamesInOrder[active.Key] is not null)
+            {
+                activePhysIndex = active.Key;
+            }
+        }
+
+        var vramPerAdapter = ReadPerAdapterVramBytes();
+        if (vramPerAdapter.Count == 0)
+        {
+            return (0, _totalVramMb);
+        }
+
+        // Report VRAM for whichever adapter is actually active (same one ReadUsagePercent
+        // picked), not an arbitrary sum across every installed GPU.
+        var usedBytes = activePhysIndex >= 0 && vramPerAdapter.TryGetValue(activePhysIndex, out var v)
+            ? v
+            : vramPerAdapter.Values.Max();
+
+        var usedMb = usedBytes / 1024.0 / 1024.0;
+
+        // Prefer the active adapter's own VRAM size (matched by hardware ID, see
+        // ReadAdapterInfoInOrder) over the across-every-GPU max -- with two real GPUs
+        // installed (dGPU + iGPU, or a Lossless Scaling-style dual-GPU setup) the active
+        // one isn't always the biggest. Win32_VideoController.AdapterRAM is also a 32-bit
+        // field that wraps/truncates past ~4GB, which is why this prefers the registry
+        // value and falls back to "unknown" rather than a visibly wrong number.
+        var activeTotalMb = activePhysIndex >= 0 && activePhysIndex < _adapterTotalVramMbInOrder.Count
+            ? _adapterTotalVramMbInOrder[activePhysIndex]
+            : 0;
+        var totalMb = activeTotalMb > usedMb ? activeTotalMb : (_totalVramMb > usedMb ? _totalVramMb : 0);
+
+        return (usedMb, totalMb);
+    }
+
+    // A second real GPU actively working (nonzero 3D usage) in the same tick as the primary
+    // one, besides it rather than instead of it -- e.g. a Lossless Scaling-style setup where an
+    // iGPU does frame generation while the dGPU renders the game. Returns null the vast
+    // majority of the time (single-GPU systems, or a second real GPU that's simply idle).
+    public GpuAdapterReading? ReadSecondaryActiveAdapter(string? primaryAdapterName)
+    {
+        try
+        {
+            var usagePerAdapter = ReadPerAdapterUsage3DPercent();
+            if (usagePerAdapter.Count < 2)
+            {
+                return null;
+            }
+
+            var primaryPhysIndex = primaryAdapterName is not null
+                ? _adapterNamesInOrder.ToList().IndexOf(primaryAdapterName)
+                : -1;
+
+            var secondaryEntries = usagePerAdapter
+                .Where(kv => kv.Key != primaryPhysIndex && kv.Value > 0)
+                .OrderByDescending(kv => kv.Value)
+                .ToList();
+            if (secondaryEntries.Count == 0)
+            {
+                return null;
+            }
+
+            var (physIndex, percent) = secondaryEntries[0];
+            var name = physIndex < _adapterNamesInOrder.Count ? _adapterNamesInOrder[physIndex] : null;
+            if (name is null)
+            {
+                return null;
+            }
+
+            var vramPerAdapter = ReadPerAdapterVramBytes();
+            var usedMb = vramPerAdapter.TryGetValue(physIndex, out var bytes) ? bytes / 1024.0 / 1024.0 : 0;
+            var totalMb = physIndex < _adapterTotalVramMbInOrder.Count ? _adapterTotalVramMbInOrder[physIndex] : 0;
+            var effectiveTotalMb = totalMb > usedMb ? totalMb : 0;
+
+            return new GpuAdapterReading(name, GpuVendorDetector.ClassifyVendor(name), Math.Clamp(percent, 0, 100), usedMb, effectiveTotalMb);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // Keyed by "phys_N" (a real PCI adapter's own slot, see IsRealGpuIndex) -> summed 3D-engine
+    // utilization percentage for that adapter.
+    private Dictionary<int, double> ReadPerAdapterUsage3DPercent()
+    {
+        var perAdapter = new Dictionary<int, double>();
         try
         {
             using var searcher = new ManagementObjectSearcher(
                 "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
 
-            var perAdapter = new Dictionary<int, double>();
             foreach (ManagementObject obj in searcher.Get())
             {
                 var name = obj["Name"] as string ?? string.Empty;
@@ -85,36 +201,25 @@ public sealed class GpuMetricsService : IDisposable
 
                 perAdapter[physIndex] = perAdapter.GetValueOrDefault(physIndex) + value;
             }
-
-            if (perAdapter.Count == 0)
-            {
-                return new GpuUsageReading(0, null, false);
-            }
-
-            var active = perAdapter.OrderByDescending(kv => kv.Value).First();
-            var multiple = perAdapter.Count > 1;
-            var name2 = active.Key < _adapterNamesInOrder.Count ? _adapterNamesInOrder[active.Key] : null;
-
-            return new GpuUsageReading(Math.Clamp(active.Value, 0, 100), name2, multiple);
         }
         catch
         {
-            return new GpuUsageReading(0, null, false);
+            // Leave whatever was collected so far (possibly empty) -- callers treat an empty
+            // dictionary as "no usage data this tick".
         }
+
+        return perAdapter;
     }
 
-    public (double usedMb, double totalMb) ReadVram()
+    // Keyed by "phys_N" -> summed dedicated-VRAM usage in bytes for that adapter.
+    private Dictionary<int, double> ReadPerAdapterVramBytes()
     {
+        var perAdapter = new Dictionary<int, double>();
         try
         {
             using var searcher = new ManagementObjectSearcher(
                 "SELECT Name, DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
 
-            var activePhysIndex = ReadUsagePercent() is { } reading && reading.AdapterName is not null
-                ? _adapterNamesInOrder.ToList().IndexOf(reading.AdapterName)
-                : -1;
-
-            var perAdapter = new Dictionary<int, double>();
             foreach (ManagementObject obj in searcher.Get())
             {
                 var name = obj["Name"] as string ?? string.Empty;
@@ -131,32 +236,13 @@ public sealed class GpuMetricsService : IDisposable
 
                 perAdapter[physIndex] = perAdapter.GetValueOrDefault(physIndex) + value;
             }
-
-            if (perAdapter.Count == 0)
-            {
-                return (0, _totalVramMb);
-            }
-
-            // Report VRAM for whichever adapter is actually active (same one ReadUsagePercent
-            // picked), not an arbitrary sum across every installed GPU.
-            var usedBytes = activePhysIndex >= 0 && perAdapter.TryGetValue(activePhysIndex, out var v)
-                ? v
-                : perAdapter.Values.Max();
-
-            var usedMb = usedBytes / 1024.0 / 1024.0;
-
-            // Win32_VideoController.AdapterRAM is a 32-bit field and wraps/truncates on cards
-            // with more than ~4GB of VRAM, which would otherwise show a "total" smaller than
-            // the actual "used" value. Prefer showing "unknown" over a number that is visibly
-            // wrong.
-            var totalMb = _totalVramMb > usedMb ? _totalVramMb : 0;
-
-            return (usedMb, totalMb);
         }
         catch
         {
-            return (0, _totalVramMb);
+            // Leave whatever was collected so far.
         }
+
+        return perAdapter;
     }
 
     private static int ExtractPhysIndex(string counterInstanceName)
@@ -171,81 +257,72 @@ public sealed class GpuMetricsService : IDisposable
     private bool IsRealGpuIndex(int physIndex) =>
         physIndex >= 0 && physIndex < _adapterNamesInOrder.Count && _adapterNamesInOrder[physIndex] is not null;
 
-    // Best-effort name lookup: WMI's GPU performance counters only give a "phys_N" index, with
-    // no documented, reliable way to map that back to a friendly adapter name without pulling
-    // in DXGI/COM interop. Win32_VideoController's enumeration order matches "phys_N" in
-    // practice on every system tested so far, but this is an assumption worth re-checking once
-    // a second real GPU (e.g. an eGPU) is actually installed to confirm against.
+    // Best-effort name + VRAM-total lookup, one entry per Win32_VideoController row, in its
+    // enumeration order -- WMI's GPU performance counters only give a "phys_N" index back, with
+    // no documented, reliable way to map that to a friendly name/VRAM size without pulling in
+    // DXGI/COM interop, but this order matches "phys_N" in practice on every system tested so
+    // far (worth re-checking if a system with a real second GPU ever reports otherwise).
     //
     // Virtual/software display adapters (e.g. Meta Quest Link's "Meta Virtual Monitor") also
     // get their own "phys_N" slot in the performance counters even when idle, and would
     // otherwise be mistaken for a second real GPU. Win32_VideoController's PNPDeviceID starts
     // with "PCI\" only for adapters actually sitting on the PCI bus (real graphics cards);
-    // anything else is a virtual adapter, kept as a null placeholder so every real adapter's
-    // index stays aligned with its "phys_N" slot.
-    private static IReadOnlyList<string?> ReadAdapterNamesInOrder()
+    // anything else is a virtual adapter, kept as a null name/0 VRAM placeholder so every real
+    // adapter's index stays aligned with its "phys_N" slot.
+    private static (IReadOnlyList<string?> Names, IReadOnlyList<double> TotalVramMb) ReadAdapterInfoInOrder()
     {
         var names = new List<string?>();
+        var totals = new List<double>();
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID FROM Win32_VideoController");
+            using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID, AdapterRAM FROM Win32_VideoController");
             foreach (ManagementObject obj in searcher.Get())
             {
                 var pnpDeviceId = obj["PNPDeviceID"] as string ?? string.Empty;
                 var isRealGpu = pnpDeviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase);
                 names.Add(isRealGpu ? (obj["Name"] as string ?? "GPU") : null);
-            }
-        }
-        catch
-        {
-            // Leave whatever was collected; callers treat a short/empty list as "name unknown".
-        }
 
-        return names;
-    }
-
-    private static double ReadTotalVramMb()
-    {
-        var fromRegistry = ReadTotalVramMbFromRegistry();
-        if (fromRegistry > 0)
-        {
-            return fromRegistry;
-        }
-
-        try
-        {
-            using var searcher = new ManagementObjectSearcher("SELECT AdapterRAM FROM Win32_VideoController");
-            foreach (ManagementObject obj in searcher.Get())
-            {
-                try
+                double totalMb = 0;
+                if (isRealGpu)
                 {
-                    if (obj["AdapterRAM"] is uint ram && ram > 0)
+                    // Prefer the registry's 64-bit size for this exact device (matched by its
+                    // VEN_/DEV_ hardware ID, not by assuming registry subkey order lines up
+                    // with this query's order) -- Win32_VideoController.AdapterRAM is a 32-bit
+                    // field that wraps/truncates past ~4GB, which is why a 12 GB card was
+                    // showing as "4 GB total".
+                    totalMb = ReadTotalVramMbForDevice(pnpDeviceId);
+                    if (totalMb <= 0 && obj["AdapterRAM"] is uint ram && ram > 0)
                     {
-                        return ram / 1024.0 / 1024.0;
+                        totalMb = ram / 1024.0 / 1024.0;
                     }
                 }
-                catch
-                {
-                    // Some virtual/software display adapters don't populate this property at
-                    // all (WMI throws instead of returning null) -- skip and keep looking.
-                }
+
+                totals.Add(totalMb);
             }
         }
         catch
         {
-            // WMI not available or query failed; VRAM total stays unknown (0).
+            // Leave whatever was collected; callers treat a short/empty list as "unknown".
         }
 
-        return 0;
+        return (names, totals);
     }
 
-    // Win32_VideoController.AdapterRAM is a 32-bit field: drivers clamp it to ~4095 MB
-    // (0xFFFFFFFF bytes) once the card actually has more than that, which is why a 12 GB
-    // card was showing as "4 GB total". Modern AMD/NVIDIA/Intel drivers also publish the
-    // real, 64-bit VRAM size in the registry -- the same place tools like GPU-Z read it
-    // from -- which avoids needing DXGI/COM interop just for this one number.
-    private static double ReadTotalVramMbFromRegistry()
+    // Modern AMD/NVIDIA/Intel drivers publish the real, 64-bit VRAM size in the registry --
+    // the same place tools like GPU-Z read it from -- under a per-adapter subkey identified by
+    // its own "MatchingDeviceId" hardware ID. Matching on that (rather than assuming registry
+    // subkey order matches Win32_VideoController's order) is what lets this pick the right
+    // adapter's size when two real GPUs are installed at once (dGPU + iGPU, or a Lossless
+    // Scaling-style dual-GPU setup).
+    private static double ReadTotalVramMbForDevice(string pnpDeviceId)
     {
+        var venDevMatch = VenDevPattern.Match(pnpDeviceId);
+        if (!venDevMatch.Success)
+        {
+            return 0;
+        }
+        var venDevToken = venDevMatch.Value;
+
         const string classKeyPath = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
         double best = 0;
         try
@@ -264,7 +341,14 @@ public sealed class GpuMetricsService : IDisposable
                 }
 
                 using var adapterKey = classKey.OpenSubKey(subKeyName);
-                if (adapterKey?.GetValue("HardwareInformation.qwMemorySize") is long qwMemorySize && qwMemorySize > 0)
+                var matchingDeviceId = adapterKey?.GetValue("MatchingDeviceId") as string;
+                if (matchingDeviceId is null ||
+                    !matchingDeviceId.Contains(venDevToken, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (adapterKey!.GetValue("HardwareInformation.qwMemorySize") is long qwMemorySize && qwMemorySize > 0)
                 {
                     best = Math.Max(best, qwMemorySize / 1024.0 / 1024.0);
                 }

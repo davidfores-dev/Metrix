@@ -20,6 +20,11 @@ public sealed class MetricsSnapshot
     public double GpuVramTotalMb { get; set; }
     public double? GpuFanRpm { get; set; }
 
+    // Set only when a second real GPU is actively working alongside the primary one (e.g. an
+    // iGPU running Lossless Scaling's frame generation while the dGPU above renders the game)
+    // -- see GpuMetricsService.ReadSecondaryActiveAdapter. Null the vast majority of the time.
+    public GpuAdapterReading? SecondaryGpu { get; set; }
+
     public double RamUsedMb { get; set; }
     public double RamTotalMb { get; set; }
 

@@ -32,6 +32,9 @@
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
                     <!-- Bloque GPU: todo lo de la tarjeta gráfica junto -->
                     <TextBlock x:Name="GpuTextBlock" FontFamily="Consolas" FontSize="13" FontWeight="Bold" MouseLeftButtonDown="OnNameTextMouseDown"/>
+                    <!-- Solo visible cuando una segunda GPU real esta trabajando a la vez (ej.
+                         iGPU haciendo frame generation mientras la dGPU renderiza el juego). -->
+                    <TextBlock x:Name="SecondaryGpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed"/>
                     <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
                     <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
                     <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>

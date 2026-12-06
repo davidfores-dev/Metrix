@@ -18,17 +18,9 @@ public static class GpuVendorDetector
             {
                 try
                 {
-                    var name = (obj["Name"] as string ?? string.Empty).ToUpperInvariant();
-                    var compat = (obj["AdapterCompatibility"] as string ?? string.Empty).ToUpperInvariant();
-                    var text = name + " " + compat;
-
-                    var vendor = text switch
-                    {
-                        _ when text.Contains("NVIDIA") => GpuVendor.Nvidia,
-                        _ when text.Contains("AMD") || text.Contains("ADVANCED MICRO") || text.Contains("ATI") => GpuVendor.Amd,
-                        _ when text.Contains("INTEL") => GpuVendor.Intel,
-                        _ => GpuVendor.Unknown
-                    };
+                    var name = obj["Name"] as string ?? string.Empty;
+                    var compat = obj["AdapterCompatibility"] as string ?? string.Empty;
+                    var vendor = ClassifyVendor(name + " " + compat);
 
                     if (vendor == GpuVendor.Unknown)
                     {
@@ -66,5 +58,20 @@ public static class GpuVendorDetector
         {
             return GpuVendor.Unknown;
         }
+    }
+
+    // Shared by DetectPrimaryVendor above (one vendor for the whole system, used for the
+    // sensor-provider choice) and GpuMetricsService (one vendor per adapter, used to color a
+    // second GPU's own row when two real GPUs are both actively working at once).
+    public static GpuVendor ClassifyVendor(string nameOrText)
+    {
+        var text = nameOrText.ToUpperInvariant();
+        return text switch
+        {
+            _ when text.Contains("NVIDIA") => GpuVendor.Nvidia,
+            _ when text.Contains("AMD") || text.Contains("ADVANCED MICRO") || text.Contains("ATI") => GpuVendor.Amd,
+            _ when text.Contains("INTEL") => GpuVendor.Intel,
+            _ => GpuVendor.Unknown
+        };
     }
 }

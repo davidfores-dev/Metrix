@@ -115,6 +115,15 @@ public partial class OverlayWindow : Window
         SetTitledText(FpsTextBlock, _viewModel.FpsLine);
         FrameTimeTextBlock.Text = _viewModel.FrameTimeText;
         SetTitledText(GpuTextBlock, _viewModel.GpuLine);
+        if (_viewModel.SecondaryGpuLine is { } secondaryGpuLine)
+        {
+            SetTitledText(SecondaryGpuTextBlock, secondaryGpuLine);
+            SecondaryGpuTextBlock.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SecondaryGpuTextBlock.Visibility = Visibility.Collapsed;
+        }
         SetTitledText(CpuTextBlock, _viewModel.CpuLine);
         SetTitledText(TempTextBlock, _viewModel.GpuTempLine);
         SetTitledText(CpuTempTextBlock, _viewModel.CpuTempLine);
