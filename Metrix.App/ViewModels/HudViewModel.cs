@@ -3,9 +3,11 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Brush = System.Windows.Media.Brush;
 using Color = System.Windows.Media.Color;
+using ColorConverter = System.Windows.Media.ColorConverter;
 using SolidColorBrush = System.Windows.Media.SolidColorBrush;
 using Metrix.App.Models;
 using Metrix.App.Services;
@@ -60,47 +62,70 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // visually clashed sitting right next to the red AMD GPU title.
     private static readonly Brush AmdLightRedBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xFF, 0x64, 0x82)));
 
-    private static Brush CpuTitleBrush(CpuVendor vendor) => vendor switch
+    // Parses a "#RRGGBB" Settings string into a frozen brush -- falls back to NeutralBrush if
+    // whatever's stored doesn't parse (shouldn't happen via the color-picker dialog, but a
+    // hand-edited settings.json could have anything in it).
+    private static Brush ParseBrush(string hex)
     {
-        CpuVendor.Intel => IntelBlueBrush,
-        CpuVendor.Amd => RyzenOrangeBrush,
-        _ => NeutralBrush
-    };
+        try
+        {
+            return Freeze(new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)));
+        }
+        catch
+        {
+            return NeutralBrush;
+        }
+    }
 
-    private static Brush GpuTitleBrush(GpuVendor vendor) => vendor switch
-    {
-        GpuVendor.Nvidia => NvidiaGreenBrush,
-        GpuVendor.Amd => AmdRedBrush,
-        GpuVendor.Intel => IntelBlueBrush,
-        _ => NeutralBrush
-    };
+    private Brush CpuTitleBrush(CpuVendor vendor) => _settings.UseCustomColors
+        ? ParseBrush(_settings.CustomCpuTitleColor)
+        : vendor switch
+        {
+            CpuVendor.Intel => IntelBlueBrush,
+            CpuVendor.Amd => RyzenOrangeBrush,
+            _ => NeutralBrush
+        };
+
+    private Brush GpuTitleBrush(GpuVendor vendor) => _settings.UseCustomColors
+        ? ParseBrush(_settings.CustomGpuTitleColor)
+        : vendor switch
+        {
+            GpuVendor.Nvidia => NvidiaGreenBrush,
+            GpuVendor.Amd => AmdRedBrush,
+            GpuVendor.Intel => IntelBlueBrush,
+            _ => NeutralBrush
+        };
 
     // CPU-related metric VALUES (usage, clock, per-core, RAM) use a lighter sub-tone of the CPU
     // vendor's own title color, not the green/amber/red severity tiers -- NeutralBrush is
     // already a light "sub-blue", a lighter tone of IntelBlueBrush, so Intel (and unknown
     // vendors) just reuse it; Ryzen gets its own lighter sub-orange. Red stays reserved strictly
     // for a genuine alarm, which for these rows means CpuTempValueBrush below.
-    private static Brush CpuValueBrush(CpuVendor vendor) => vendor switch
-    {
-        CpuVendor.Amd => RyzenLightOrangeBrush,
-        _ => NeutralBrush
-    };
+    private Brush CpuValueBrush(CpuVendor vendor) => _settings.UseCustomColors
+        ? ParseBrush(_settings.CustomCpuValueColor)
+        : vendor switch
+        {
+            CpuVendor.Amd => RyzenLightOrangeBrush,
+            _ => NeutralBrush
+        };
 
-    private static Brush CpuTempValueBrush(CpuVendor vendor, double? celsius) =>
+    private Brush CpuTempValueBrush(CpuVendor vendor, double? celsius) =>
         celsius >= 85 ? HotBrush : CpuValueBrush(vendor);
 
     // Same idea for GPU-related values: a lighter sub-tone of the GPU vendor's title color --
     // GoodBrush is already a lighter tone of NvidiaGreenBrush, so NVIDIA reuses it the same way
     // Intel reuses NeutralBrush above. AMD GPU values use AmdLightRedBrush, a lighter rose-red
     // distinct from both AmdRedBrush (title) and HotBrush (alarm).
-    private static Brush GpuValueBrush(GpuVendor vendor) => vendor switch
-    {
-        GpuVendor.Nvidia => GoodBrush,
-        GpuVendor.Amd => AmdLightRedBrush,
-        _ => NeutralBrush
-    };
+    private Brush GpuValueBrush(GpuVendor vendor) => _settings.UseCustomColors
+        ? ParseBrush(_settings.CustomGpuValueColor)
+        : vendor switch
+        {
+            GpuVendor.Nvidia => GoodBrush,
+            GpuVendor.Amd => AmdLightRedBrush,
+            _ => NeutralBrush
+        };
 
-    private static Brush GpuTempValueBrush(GpuVendor vendor, double? celsius) =>
+    private Brush GpuTempValueBrush(GpuVendor vendor, double? celsius) =>
         celsius >= 85 ? HotBrush : GpuValueBrush(vendor);
 
     // Every metric row is Title (static label, brand-colored by vendor) + Value (the reading,
@@ -142,8 +167,11 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // OSD -- populated only when the user enables the per-core breakdown.
     public ObservableCollection<TitledLine> CpuCoreLines { get; } = new();
 
-    private string _compactText = string.Empty;
-    public string CompactText { get => _compactText; private set => SetField(ref _compactText, value); }
+    // One segment per enabled compact-mode item, in the same Title+Value brand-colored shape as
+    // every Advanced-mode row -- OverlayWindow strings them together with separator Runs so the
+    // single compact line gets the same per-vendor coloring the Advanced box has, instead of the
+    // flat white text it had before.
+    public ObservableCollection<TitledLine> CompactLines { get; } = new();
 
     // Raw, un-overridden names as last auto-detected -- OverlayWindow.EditName reads these to
     // pre-fill the edit dialog with "what Metrix would show" even while an override is active.
@@ -181,13 +209,21 @@ public sealed class HudViewModel : INotifyPropertyChanged
             ? _settings.GpuNameOverride
             : snapshot.GpuActiveAdapterName;
 
+        if (_settings.UseShortHardwareNames)
+        {
+            effectiveCpuName = effectiveCpuName is { } rawCpuName ? ShortenHardwareName(rawCpuName) : null;
+            effectiveGpuName = effectiveGpuName is { } rawGpuName ? ShortenHardwareName(rawGpuName) : null;
+        }
+
         // Shared by every CPU/GPU-titled row below (usage, temp, clock) so the model name
         // doesn't have to be repeated per-metric -- one override edited once covers all of them.
-        // Gated by ShowHardwareNames (Settings checkbox): detection still runs either way (the
-        // click-to-edit dialog needs LastAutoCpuName/GpuName regardless), only the label itself
-        // is hidden when turned off.
-        var cpuLabel = _settings.ShowHardwareNames && effectiveCpuName is { } cpuName ? $" ({cpuName})" : string.Empty;
-        var gpuLabel = _settings.ShowHardwareNames && effectiveGpuName is { } gpuName ? $" ({gpuName})" : string.Empty;
+        // Gated by ShowCpuName/ShowGpuName (Settings checkboxes): detection still runs either way
+        // (the click-to-edit dialog needs LastAutoCpuName/GpuName regardless), only the label
+        // itself is hidden when turned off.
+        var cpuLabel = _settings.ShowCpuName && effectiveCpuName is { } cpuName ? $" ({cpuName})" : string.Empty;
+        var gpuLabel = _settings.ShowGpuName && effectiveGpuName is { } gpuName ? $" ({gpuName})" : string.Empty;
+        var compactCpuLabel = _settings.CompactShowCpuName && effectiveCpuName is { } compactCpuName ? $" ({compactCpuName})" : string.Empty;
+        var compactGpuLabel = _settings.CompactShowGpuName && effectiveGpuName is { } compactGpuName ? $" ({compactGpuName})" : string.Empty;
 
         CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush);
         GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush);
@@ -196,12 +232,25 @@ public sealed class HudViewModel : INotifyPropertyChanged
         // firmware/BIOS memory for RAM, driver-reserved VRAM) -- rounding it to the nearest
         // whole GB shows the number on the box ("16", "12") instead of the slightly-off raw
         // one ("15.9", "11.8").
-        var ramValue = $"{snapshot.RamUsedMb / 1024.0:0.0} / {Math.Round(snapshot.RamTotalMb / 1024.0):0} GB";
+        var ramTotalGb = Math.Round(snapshot.RamTotalMb / 1024.0);
+        var ramValue = _settings.ShowRamAsFree
+            ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0} GB libres / {ramTotalGb:0} GB"
+            : $"{snapshot.RamUsedMb / 1024.0:0.0} / {ramTotalGb:0} GB";
         RamLine = new TitledLine("RAM", cpuTitleBrush, ramValue, cpuValueBrush);
 
-        var vramValue = snapshot.GpuVramTotalMb > 0
-            ? $"{snapshot.GpuVramUsedMb / 1024.0:0.0} / {Math.Round(snapshot.GpuVramTotalMb / 1024.0):0} GB"
-            : $"{snapshot.GpuVramUsedMb / 1024.0:0.0} GB";
+        string vramValue;
+        if (snapshot.GpuVramTotalMb > 0)
+        {
+            var vramTotalGb = Math.Round(snapshot.GpuVramTotalMb / 1024.0);
+            vramValue = _settings.ShowVramAsFree
+                ? $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0} GB libres / {vramTotalGb:0} GB"
+                : $"{snapshot.GpuVramUsedMb / 1024.0:0.0} / {vramTotalGb:0} GB";
+        }
+        else
+        {
+            // Can't show "free" without a known total -- falls back to used, same as before.
+            vramValue = $"{snapshot.GpuVramUsedMb / 1024.0:0.0} GB";
+        }
         VramLine = new TitledLine("VRAM", gpuTitleBrush, vramValue, gpuValueBrush);
 
         GpuTempLine = new TitledLine(
@@ -264,65 +313,100 @@ public sealed class HudViewModel : INotifyPropertyChanged
             FrameTimeText = string.Empty;
         }
 
-        BuildCompactText(snapshot, frameAvailable);
+        BuildCompactLines(snapshot, frameAvailable, compactCpuLabel, compactGpuLabel, cpuTitleBrush, cpuValueBrush, gpuTitleBrush, gpuValueBrush);
     }
 
-    private void BuildCompactText(MetricsSnapshot snapshot, bool frameAvailable)
+    // Same Title+Value brand-colored shape as every Advanced row (see TitledLine above) --
+    // OverlayWindow strings these together into one line with separator Runs in between, so the
+    // compact mode keeps the same per-vendor coloring instead of one flat-white string.
+    private void BuildCompactLines(
+        MetricsSnapshot snapshot,
+        bool frameAvailable,
+        string compactCpuLabel,
+        string compactGpuLabel,
+        Brush cpuTitleBrush,
+        Brush cpuValueBrush,
+        Brush gpuTitleBrush,
+        Brush gpuValueBrush)
     {
-        var parts = new List<string>();
+        CompactLines.Clear();
 
-        if (_settings.ShowFps)
+        if (_settings.CompactShowFps)
         {
-            parts.Add(frameAvailable ? $"FPS {snapshot.Fps:0} (1%L {snapshot.Fps1PercentLow:0})" : "FPS admin");
+            var value = frameAvailable ? $"{snapshot.Fps:0} (1%L {snapshot.Fps1PercentLow:0})" : "admin";
+            CompactLines.Add(new TitledLine("FPS", gpuTitleBrush, value, gpuValueBrush));
         }
 
-        if (_settings.ShowGpuUsage)
+        if (_settings.CompactShowGpuUsage)
         {
-            parts.Add($"GPU {snapshot.GpuUsagePercent:0}%");
+            CompactLines.Add(new TitledLine($"GPU{compactGpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush));
         }
 
-        if (_settings.ShowCpuUsage)
+        if (_settings.CompactShowCpuUsage)
         {
-            parts.Add($"CPU {snapshot.CpuUsagePercent:0}%");
+            CompactLines.Add(new TitledLine($"CPU{compactCpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush));
         }
 
-        if (_settings.ShowTemp && snapshot.GpuTemperatureCelsius.HasValue)
+        if (_settings.CompactShowTemp && snapshot.GpuTemperatureCelsius.HasValue)
         {
-            parts.Add($"GPU {snapshot.GpuTemperatureCelsius:0}C");
+            var value = $"{snapshot.GpuTemperatureCelsius:0}C";
+            CompactLines.Add(new TitledLine("GPU temp", gpuTitleBrush, value, GpuTempValueBrush(snapshot.GpuVendor, snapshot.GpuTemperatureCelsius)));
         }
 
-        if (_settings.ShowCpuTemp && snapshot.CpuTemperatureCelsius.HasValue)
+        if (_settings.CompactShowCpuTemp && snapshot.CpuTemperatureCelsius.HasValue)
         {
-            parts.Add($"CPU {snapshot.CpuTemperatureCelsius:0}C");
+            var value = $"{snapshot.CpuTemperatureCelsius:0}C";
+            CompactLines.Add(new TitledLine("CPU temp", cpuTitleBrush, value, CpuTempValueBrush(snapshot.CpuVendor, snapshot.CpuTemperatureCelsius)));
         }
 
-        if (_settings.ShowCpuFrequency && snapshot.CpuCoreFrequenciesMhz.Length > 0)
+        if (_settings.CompactShowCpuFrequency && snapshot.CpuCoreFrequenciesMhz.Length > 0)
         {
-            parts.Add($"CPU clock {snapshot.CpuCoreFrequenciesMhz.Average():0}MHz");
+            CompactLines.Add(new TitledLine("CPU clock", cpuTitleBrush, $"{snapshot.CpuCoreFrequenciesMhz.Average():0}MHz", cpuValueBrush));
 
-            if (_settings.ShowCpuCoresDetail)
+            if (_settings.CompactShowCpuCoresDetail)
             {
                 var perCore = string.Join("/", snapshot.CpuCoreFrequenciesMhz.Select(mhz => $"{mhz:0}"));
-                parts.Add($"Cores {perCore}MHz");
+                CompactLines.Add(new TitledLine("Cores", cpuTitleBrush, $"{perCore}MHz", cpuValueBrush));
             }
         }
 
-        if (_settings.ShowRam)
+        if (_settings.CompactShowRam)
         {
-            parts.Add($"RAM {snapshot.RamUsedMb / 1024.0:0.0}GB");
+            var ramValue = _settings.ShowRamAsFree
+                ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0}GB libres"
+                : $"{snapshot.RamUsedMb / 1024.0:0.0}GB";
+            CompactLines.Add(new TitledLine("RAM", cpuTitleBrush, ramValue, cpuValueBrush));
         }
 
-        if (_settings.ShowVram)
+        if (_settings.CompactShowVram)
         {
-            parts.Add($"VRAM {snapshot.GpuVramUsedMb / 1024.0:0.0}GB");
+            var vramValue = _settings.ShowVramAsFree && snapshot.GpuVramTotalMb > 0
+                ? $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0}GB libres"
+                : $"{snapshot.GpuVramUsedMb / 1024.0:0.0}GB";
+            CompactLines.Add(new TitledLine("VRAM", gpuTitleBrush, vramValue, gpuValueBrush));
         }
 
-        if (_settings.ShowFan && snapshot.GpuFanRpm.HasValue)
+        if (_settings.CompactShowFan && snapshot.GpuFanRpm.HasValue)
         {
-            parts.Add($"GPU fan {snapshot.GpuFanRpm:0}RPM");
+            CompactLines.Add(new TitledLine("GPU fan", gpuTitleBrush, $"{snapshot.GpuFanRpm:0}RPM", gpuValueBrush));
         }
+    }
 
-        CompactText = string.Join("   |   ", parts);
+    // Best-effort trim of manufacturer boilerplate ("Intel(R)", "(TM)", "NVIDIA GeForce ",
+    // "N-Core Processor", "CPU @ X.XXGHz") so the single-line compact HUD -- and whoever just
+    // prefers it shorter in Advanced too -- isn't crowded out by the full marketing name. Falls
+    // back to leaving whatever it doesn't recognize untouched; never invents a different model.
+    private static string ShortenHardwareName(string name)
+    {
+        var result = Regex.Replace(name, @"\(R\)|\(TM\)|\(C\)", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\s+CPU\s*@\s*[\d.]+\s*GHz", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\s+\d+-Core Processor", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"^NVIDIA\s+GeForce\s+", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"^NVIDIA\s+", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"^AMD\s+Radeon\s+", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"^AMD\s+", string.Empty, RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"^Intel\s+", string.Empty, RegexOptions.IgnoreCase);
+        return Regex.Replace(result, @"\s{2,}", " ").Trim();
     }
 
     private void SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

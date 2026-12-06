@@ -32,23 +32,59 @@ public sealed class HudSettings
     public bool Visible { get; set; } = true;
     public HudDisplayMode Mode { get; set; } = HudDisplayMode.Advanced;
 
-    // Qué mostrar, en orden de prioridad para configurar partidas: FPS primero (imprescindible),
-    // luego uso de GPU/CPU (cuello de botella), luego temperaturas; el resto es opcional.
+    // On by default -- gates the fire-and-forget GitHub-release check in App.RunStartup. Never
+    // delays startup or installs anything by itself either way (see UpdateChecker); this just
+    // lets someone who doesn't want the network call or the "reiniciar para actualizar" prompt
+    // turn it off.
+    public bool CheckForUpdatesOnStartup { get; set; } = true;
+
+    // Every item below has an Advanced-mode flag (the original name) and a Compact-mode
+    // counterpart (prefixed "Compact") -- the two display modes can show a different subset of
+    // items, picked independently from Settings. Qué mostrar, en orden de prioridad para
+    // configurar partidas: FPS primero (imprescindible), luego uso de GPU/CPU (cuello de
+    // botella), luego temperaturas; el resto es opcional.
     public bool ShowFps { get; set; } = true;
+    public bool CompactShowFps { get; set; } = true;
     public bool ShowGpuUsage { get; set; } = true;
+    public bool CompactShowGpuUsage { get; set; } = true;
     public bool ShowCpuUsage { get; set; } = true;
+    public bool CompactShowCpuUsage { get; set; } = true;
     public bool ShowTemp { get; set; } = true;
+    public bool CompactShowTemp { get; set; } = true;
     public bool ShowCpuTemp { get; set; } = true;
+    public bool CompactShowCpuTemp { get; set; } = true;
 
-    // Toggles the "(model name)" label on the CPU/GPU usage, temp and clock rows. On by
-    // default; this just lets whoever doesn't want it turn it off without losing the detection
-    // itself (the name is still read, just not displayed -- see HudViewModel.Tick).
-    public bool ShowHardwareNames { get; set; } = true;
+    // Toggles the "(model name)" label on the GPU/CPU usage, temp and clock rows -- split in two
+    // (rather than one shared flag) so each can be grouped with its own hardware's other items in
+    // Settings. On by default; this just lets whoever doesn't want it turn it off without losing
+    // the detection itself (the name is still read, just not displayed -- see HudViewModel.Tick).
+    public bool ShowGpuName { get; set; } = true;
+    public bool CompactShowGpuName { get; set; } = true;
+    public bool ShowCpuName { get; set; } = true;
+    public bool CompactShowCpuName { get; set; } = true;
 
-    // Off by default: unlike every other source in this app, this one needs a driver (PawnIO)
-    // installed on the machine. Only turned on from Settings, with an explicit install prompt --
-    // see SettingsWindow and PawnIoInstaller.
-    public bool UsePawnIoForCpuTemp { get; set; } = false;
+    // Trims manufacturer boilerplate ("NVIDIA GeForce ", "(TM)", "8-Core Processor", ...) off
+    // whichever name is shown above, in both modes alike -- a formatting choice, not a
+    // per-mode visibility one, so there's a single flag rather than Advanced/Compact copies.
+    public bool UseShortHardwareNames { get; set; } = false;
+
+    // Off by default: every title/value row stays colored automatically by hardware brand (see
+    // HudViewModel.CpuTitleBrush etc). Turning this on lets the user pick their own flat color for
+    // each of the four below instead, via the Settings color-picker dialog ("matriz" / Photoshop
+    // -style swatch grid) -- stored as "#RRGGBB" since that's what the dialog and
+    // ColorConverter.ConvertFromString both speak natively.
+    public bool UseCustomColors { get; set; } = false;
+    public string CustomCpuTitleColor { get; set; } = "#0071C5";
+    public string CustomCpuValueColor { get; set; } = "#29B6F6";
+    public string CustomGpuTitleColor { get; set; } = "#76B900";
+    public string CustomGpuValueColor { get; set; } = "#7CFC00";
+
+    // On by default: unlike every other source in this app, this one needs a driver (PawnIO)
+    // installed on the machine, but enabling the flag alone doesn't install anything -- it just
+    // lets MetricsAggregator try that source (LibreHardwareMonitorCpuTempService silently
+    // returns null if the driver isn't there). The actual install only ever happens from the
+    // explicit Settings prompt (see OnUsePawnIoClicked and PawnIoInstaller), never automatically.
+    public bool UsePawnIoForCpuTemp { get; set; } = true;
 
     // Null = show the auto-detected name. Set by clicking the CPU/GPU row while unlocked
     // (OverlayWindow.EditName) -- lets the user override it if they don't like the raw
@@ -57,14 +93,25 @@ public sealed class HudSettings
     public string? GpuNameOverride { get; set; }
 
     public bool ShowCpuFrequency { get; set; } = true;
+    public bool CompactShowCpuFrequency { get; set; } = true;
     public bool ShowCpuCoresDetail { get; set; } = false;
+    public bool CompactShowCpuCoresDetail { get; set; } = false;
 
     // Only takes effect alongside ShowCpuCoresDetail -- appends each core's live usage % next
-    // to its clock speed instead of showing clock alone.
+    // to its clock speed instead of showing clock alone. Advanced-only: the compact line only
+    // ever lists each core's clock, never its usage, to keep the single line from running away.
     public bool ShowCpuCoreUsage { get; set; } = false;
     public bool ShowRam { get; set; } = true;
+    public bool CompactShowRam { get; set; } = true;
+
+    // Shows the free amount ("3.2 GB libres / 16 GB") instead of the used one ("12.8 / 16 GB")
+    // -- a formatting choice like UseShortHardwareNames above, so one flag covers both modes.
+    public bool ShowRamAsFree { get; set; } = false;
     public bool ShowVram { get; set; } = true;
+    public bool CompactShowVram { get; set; } = true;
+    public bool ShowVramAsFree { get; set; } = false;
     public bool ShowFan { get; set; } = true;
+    public bool CompactShowFan { get; set; } = true;
 
     private static string FilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -97,6 +144,7 @@ public sealed class HudSettings
         if (GpuVendorDetector.DetectPrimaryVendor() == GpuVendor.Nvidia)
         {
             settings.ShowFan = false;
+            settings.CompactShowFan = false;
         }
 
         return settings;

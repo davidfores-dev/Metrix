@@ -62,7 +62,10 @@ public partial class App : Application
         // Fire-and-forget: never delay startup for a network call. Downloads automatically in
         // the background (per the app's GitHub-only distribution model) but only ever asks
         // before closing the running app to install it -- never replaces files underneath it.
-        _ = CheckForUpdatesAsync();
+        if (settings.CheckForUpdatesOnStartup)
+        {
+            _ = CheckForUpdatesAsync();
+        }
     }
 
     private async Task CheckForUpdatesAsync()

@@ -48,7 +48,7 @@
 
         <!-- Modo compacto: una sola línea, ancho completo, pegada arriba -->
         <Border x:Name="CompactBorder"
-                Background="#E0101010"
+                Background="#80101010"
                 Padding="12,4"
                 Visibility="Collapsed">
             <Grid>

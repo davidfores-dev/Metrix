@@ -3,32 +3,205 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Metrix - Configuracion"
         Icon="Metrix.App.ico"
-        Width="300" SizeToContent="Height"
+        Width="340" SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
         Background="#1A1A1A">
     <StackPanel Margin="16">
         <CheckBox x:Name="VisibleCheck" Content="Mostrar HUD (Ctrl+Alt+H)" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ClickThroughCheck" Content="Click a traves del HUD" Foreground="White" Margin="0,0,0,12"/>
+        <CheckBox x:Name="ClickThroughCheck" Content="Click a traves del HUD" Foreground="White" Margin="0,0,0,4"/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+            <CheckBox x:Name="CheckUpdatesCheck" Content="Comprobar actualizaciones al iniciar" Foreground="White"/>
+            <TextBlock x:Name="VersionText" Foreground="#808080" FontSize="10" VerticalAlignment="Center" Margin="8,0,0,0"/>
+        </StackPanel>
 
         <TextBlock Text="Modo" Foreground="White" FontWeight="Bold" Margin="0,0,0,6"/>
-        <RadioButton x:Name="AdvancedModeRadio" Content="Avanzado (caja en una esquina)" Foreground="White" GroupName="Mode" Margin="0,0,0,4"/>
-        <RadioButton x:Name="CompactModeRadio" Content="Compacto (una linea arriba del todo)" Foreground="White" GroupName="Mode" Margin="0,0,0,12"/>
+        <RadioButton x:Name="AdvancedModeRadio" Content="Avanzado (esquina)" Foreground="White" GroupName="Mode" Margin="0,0,0,4"/>
+        <RadioButton x:Name="CompactModeRadio" Content="Compacto (linea superior)" Foreground="White" GroupName="Mode" Margin="0,0,0,12"/>
 
-        <TextBlock Text="Que mostrar" Foreground="White" FontWeight="Bold" Margin="0,0,0,6"/>
-        <CheckBox x:Name="ShowFpsCheck" Content="FPS / frametime / 1% low" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowGpuUsageCheck" Content="Uso de GPU" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowCpuUsageCheck" Content="Uso de CPU" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowHardwareNamesCheck" Content="  - mostrar nombre de CPU/GPU" Foreground="#C0C0C0" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowTempCheck" Content="Temperatura GPU" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowCpuTempCheck" Content="Temperatura CPU" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="UsePawnIoCheck" Content="  - temperatura real via PawnIO (instala un driver firmado)" Foreground="#C0C0C0" Margin="0,0,0,4" Click="OnUsePawnIoClicked"/>
-        <CheckBox x:Name="ShowCpuFreqCheck" Content="Frecuencia de CPU" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowCpuCoresDetailCheck" Content="  - Detalle por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowCpuCoreUsageCheck" Content="    - incluir % de uso por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowRamCheck" Content="RAM" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowVramCheck" Content="VRAM" Foreground="White" Margin="0,0,0,4"/>
-        <CheckBox x:Name="ShowFanCheck" Content="Ventilador GPU" Foreground="White" Margin="0,0,0,12"/>
+        <CheckBox x:Name="ShortNamesCheck" Content="Usar nombres cortos de CPU/GPU" Foreground="White" Margin="0,0,0,12"/>
+
+        <TextBlock Text="Colores" Foreground="White" FontWeight="Bold" Margin="0,0,0,6"/>
+        <RadioButton x:Name="DefaultColorsRadio" Content="Predeterminado" Foreground="White" GroupName="ColorMode" Margin="0,0,0,4" Checked="OnColorModeChanged"/>
+        <RadioButton x:Name="CustomColorsRadio" Content="Personalizado" Foreground="White" GroupName="ColorMode" Margin="0,0,0,8" Checked="OnColorModeChanged"/>
+
+        <StackPanel x:Name="CustomColorsPanel" Margin="0,0,0,12">
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="30"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Titulo CPU" Foreground="White" VerticalAlignment="Center"/>
+                <Border x:Name="CpuTitleColorSwatch" Grid.Column="1" Width="24" Height="18" BorderBrush="#808080" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnCpuTitleColorClicked"/>
+            </Grid>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="30"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Telemetria CPU" Foreground="White" VerticalAlignment="Center"/>
+                <Border x:Name="CpuValueColorSwatch" Grid.Column="1" Width="24" Height="18" BorderBrush="#808080" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnCpuValueColorClicked"/>
+            </Grid>
+            <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="30"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Titulo GPU" Foreground="White" VerticalAlignment="Center"/>
+                <Border x:Name="GpuTitleColorSwatch" Grid.Column="1" Width="24" Height="18" BorderBrush="#808080" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnGpuTitleColorClicked"/>
+            </Grid>
+            <Grid Margin="0,0,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="30"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Telemetria GPU" Foreground="White" VerticalAlignment="Center"/>
+                <Border x:Name="GpuValueColorSwatch" Grid.Column="1" Width="24" Height="18" BorderBrush="#808080" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnGpuValueColorClicked"/>
+            </Grid>
+        </StackPanel>
+
+        <!-- Cada item se elige por separado para Avanzado y para Compacto, con las dos casillas
+             clicables de la derecha: no hay un unico "activar/desactivar" que valga para los
+             dos modos. -->
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="1" Text="Avz" Foreground="#808080" FontSize="10" HorizontalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Text="Cmp" Foreground="#808080" FontSize="10" HorizontalAlignment="Center"/>
+        </Grid>
+
+        <TextBlock Text="GPU" Foreground="White" FontWeight="Bold" Margin="0,2,0,6"/>
+
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="FPS" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowFpsCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowFpsCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Uso de GPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowGpuUsageCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowGpuUsageCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="  - nombre de GPU" Foreground="#C0C0C0" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowGpuNameCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowGpuNameCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Temperatura GPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowTempCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowTempCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Ventilador GPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowFanCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowFanCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="VRAM" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowVramCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowVramCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <CheckBox x:Name="VramAsFreeCheck" Content="  - VRAM libre" Foreground="#C0C0C0" Margin="0,0,0,12"/>
+
+        <TextBlock Text="CPU" Foreground="White" FontWeight="Bold" Margin="0,2,0,6"/>
+
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Uso de CPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuUsageCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuUsageCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="  - nombre de CPU" Foreground="#C0C0C0" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuNameCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuNameCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Temperatura CPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuTempCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuTempCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <CheckBox x:Name="UsePawnIoCheck" Content="  - temperatura real (PawnIO)" Foreground="#C0C0C0" Margin="0,0,0,4" Click="OnUsePawnIoClicked"/>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Frecuencia CPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuFreqCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuFreqCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="  - Detalle por nucleo" Foreground="#C0C0C0" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuCoresDetailCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuCoresDetailCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <CheckBox x:Name="ShowCpuCoreUsageCheck" Content="    - % de uso por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="RAM" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowRamCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowRamCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <CheckBox x:Name="RamAsFreeCheck" Content="  - RAM libre" Foreground="#C0C0C0" Margin="0,0,0,12"/>
 
         <Button x:Name="SaveButton" Content="Guardar" Height="28" Click="OnSaveClicked"/>
     </StackPanel>

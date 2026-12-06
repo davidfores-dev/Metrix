@@ -122,7 +122,7 @@ public partial class OverlayWindow : Window
         SetTitledText(RamTextBlock, _viewModel.RamLine);
         SetTitledText(VramTextBlock, _viewModel.VramLine);
         SetTitledText(FanTextBlock, _viewModel.FanLine);
-        CompactTextBlock.Text = _viewModel.CompactText;
+        SetCompactText();
 
         RefreshCpuCoreLines();
         UpdateFrameGraph();
@@ -135,6 +135,25 @@ public partial class OverlayWindow : Window
         block.Inlines.Clear();
         block.Inlines.Add(new Run(line.Title) { Foreground = line.TitleBrush });
         block.Inlines.Add(new Run(" " + line.Value) { Foreground = line.ValueBrush });
+    }
+
+    /// <summary>Same per-item coloring as every Advanced row, strung into the one compact line
+    /// with a plain-white separator Run between items instead of the single flat-white string
+    /// this used to be.</summary>
+    private void SetCompactText()
+    {
+        CompactTextBlock.Inlines.Clear();
+        var lines = _viewModel.CompactLines;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (i > 0)
+            {
+                CompactTextBlock.Inlines.Add(new Run("   |   ") { Foreground = System.Windows.Media.Brushes.White });
+            }
+
+            CompactTextBlock.Inlines.Add(new Run(lines[i].Title) { Foreground = lines[i].TitleBrush });
+            CompactTextBlock.Inlines.Add(new Run(" " + lines[i].Value) { Foreground = lines[i].ValueBrush });
+        }
     }
 
     private void RefreshCpuCoreLines()
