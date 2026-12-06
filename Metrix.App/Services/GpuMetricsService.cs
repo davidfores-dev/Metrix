@@ -251,24 +251,25 @@ public sealed class GpuMetricsService : IDisposable
         return match.Success && int.TryParse(match.Groups[1].Value, out var index) ? index : 0;
     }
 
-    // A "phys_N" slot only counts as a real GPU if that position in the adapter list is a
-    // real PCI card (see ReadAdapterNamesInOrder). Virtual adapters keep their slot (as null)
-    // instead of being removed, so every other adapter's index stays correctly aligned.
+    // A "phys_N" slot only counts as a real GPU if that position is within the real-adapter
+    // list (see ReadAdapterInfoInOrder) -- every entry in that list is already a real PCI card.
     private bool IsRealGpuIndex(int physIndex) =>
-        physIndex >= 0 && physIndex < _adapterNamesInOrder.Count && _adapterNamesInOrder[physIndex] is not null;
+        physIndex >= 0 && physIndex < _adapterNamesInOrder.Count;
 
-    // Best-effort name + VRAM-total lookup, one entry per Win32_VideoController row, in its
-    // enumeration order -- WMI's GPU performance counters only give a "phys_N" index back, with
-    // no documented, reliable way to map that to a friendly name/VRAM size without pulling in
-    // DXGI/COM interop, but this order matches "phys_N" in practice on every system tested so
-    // far (worth re-checking if a system with a real second GPU ever reports otherwise).
+    // Best-effort name + VRAM-total lookup, one entry per *real* GPU, in the order the OS's GPU
+    // scheduler assigns "phys_N" slots in the performance counters.
     //
-    // Virtual/software display adapters (e.g. Meta Quest Link's "Meta Virtual Monitor") also
-    // get their own "phys_N" slot in the performance counters even when idle, and would
-    // otherwise be mistaken for a second real GPU. Win32_VideoController's PNPDeviceID starts
-    // with "PCI\" only for adapters actually sitting on the PCI bus (real graphics cards);
-    // anything else is a virtual adapter, kept as a null name/0 VRAM placeholder so every real
-    // adapter's index stays aligned with its "phys_N" slot.
+    // This used to build one entry per Win32_VideoController row (keeping virtual/software
+    // display adapters, e.g. Meta Quest Link's "Meta Virtual Monitor", as a null placeholder)
+    // on the theory that WMI's row order lines up with "phys_N". That's wrong: a virtual
+    // adapter with no 3D engine doesn't consume a "phys_N" slot at all -- confirmed on a
+    // single-real-GPU machine where WMI enumerated a virtual "Virtual Desktop Monitor" adapter
+    // *before* the real NVIDIA card, yet the perf counters still reported the card alone as
+    // "phys_0". Keeping the virtual entry as a placeholder shifted every real adapter's index
+    // by one and made the real GPU look like it wasn't a real GPU at all (0% usage, 0 VRAM).
+    // "phys_N" numbers only real adapters, so this list must too: skip virtual rows entirely
+    // instead of reserving a slot for them. Win32_VideoController's PNPDeviceID starts with
+    // "PCI\" only for adapters actually sitting on the PCI bus (real graphics cards).
     private static (IReadOnlyList<string?> Names, IReadOnlyList<double> TotalVramMb) ReadAdapterInfoInOrder()
     {
         var names = new List<string?>();
@@ -279,22 +280,22 @@ public sealed class GpuMetricsService : IDisposable
             foreach (ManagementObject obj in searcher.Get())
             {
                 var pnpDeviceId = obj["PNPDeviceID"] as string ?? string.Empty;
-                var isRealGpu = pnpDeviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase);
-                names.Add(isRealGpu ? (obj["Name"] as string ?? "GPU") : null);
-
-                double totalMb = 0;
-                if (isRealGpu)
+                if (!pnpDeviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Prefer the registry's 64-bit size for this exact device (matched by its
-                    // VEN_/DEV_ hardware ID, not by assuming registry subkey order lines up
-                    // with this query's order) -- Win32_VideoController.AdapterRAM is a 32-bit
-                    // field that wraps/truncates past ~4GB, which is why a 12 GB card was
-                    // showing as "4 GB total".
-                    totalMb = ReadTotalVramMbForDevice(pnpDeviceId);
-                    if (totalMb <= 0 && obj["AdapterRAM"] is uint ram && ram > 0)
-                    {
-                        totalMb = ram / 1024.0 / 1024.0;
-                    }
+                    continue;
+                }
+
+                names.Add(obj["Name"] as string ?? "GPU");
+
+                // Prefer the registry's 64-bit size for this exact device (matched by its
+                // VEN_/DEV_ hardware ID, not by assuming registry subkey order lines up with
+                // this query's order) -- Win32_VideoController.AdapterRAM is a 32-bit field
+                // that wraps/truncates past ~4GB, which is why a 12 GB card was showing as
+                // "4 GB total".
+                var totalMb = ReadTotalVramMbForDevice(pnpDeviceId);
+                if (totalMb <= 0 && obj["AdapterRAM"] is uint ram && ram > 0)
+                {
+                    totalMb = ram / 1024.0 / 1024.0;
                 }
 
                 totals.Add(totalMb);
