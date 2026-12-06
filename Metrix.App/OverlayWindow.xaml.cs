@@ -262,6 +262,7 @@ public partial class OverlayWindow : Window
     public void ApplyLayout()
     {
         Visibility = _settings.Visible ? Visibility.Visible : Visibility.Hidden;
+        Opacity = _settings.HudOpacity;
         UpdateCursorForLockState();
 
         var isCompact = _settings.Mode == Models.HudDisplayMode.Compact;

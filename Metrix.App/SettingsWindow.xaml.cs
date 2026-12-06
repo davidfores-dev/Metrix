@@ -30,6 +30,9 @@ public partial class SettingsWindow : Window
         ClickThroughCheck.IsChecked = settings.ClickThroughEnabled;
         CheckUpdatesCheck.IsChecked = settings.CheckForUpdatesOnStartup;
 
+        OpacitySlider.Value = settings.HudOpacity;
+        UpdateOpacityValueText();
+
         var version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
         VersionText.Text = version is null ? string.Empty : $"v{version.ToString(3)}";
 
@@ -83,6 +86,26 @@ public partial class SettingsWindow : Window
 
     private static SolidColorBrush BrushFromHex(string hex) =>
         new((Color)ColorConverter.ConvertFromString(hex));
+
+    private void UpdateOpacityValueText() =>
+        OpacityValueText.Text = $"{OpacitySlider.Value * 100:F0}%";
+
+    // Live-applies like every other instant-apply control in this window (colors, click-through)
+    // -- dragging the slider is meant to show the HUD's actual see-through-ness right away.
+    private void OnOpacitySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateOpacityValueText();
+        _settings.HudOpacity = OpacitySlider.Value;
+        _settings.Save();
+        _onApplied();
+    }
+
+    private void OnResetOpacityClicked(object sender, RoutedEventArgs e)
+    {
+        // 1.0 is how every existing install already looks (fully opaque) -- "default" here
+        // means "same as before this setting existed", not an arbitrary preset.
+        OpacitySlider.Value = 1.0;
+    }
 
     private void OnColorModeChanged(object sender, RoutedEventArgs e)
     {
@@ -203,6 +226,7 @@ public partial class SettingsWindow : Window
         _settings.Visible = VisibleCheck.IsChecked == true;
         _settings.ClickThroughEnabled = ClickThroughCheck.IsChecked == true;
         _settings.CheckForUpdatesOnStartup = CheckUpdatesCheck.IsChecked == true;
+        _settings.HudOpacity = OpacitySlider.Value;
         _settings.Mode = CompactModeRadio.IsChecked == true ? HudDisplayMode.Compact : HudDisplayMode.Advanced;
 
         _settings.UseShortHardwareNames = ShortNamesCheck.IsChecked == true;

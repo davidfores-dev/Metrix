@@ -10,6 +10,18 @@
     <StackPanel Margin="16">
         <CheckBox x:Name="VisibleCheck" Content="Mostrar HUD (Ctrl+Alt+H)" Foreground="White" Margin="0,0,0,4"/>
         <CheckBox x:Name="ClickThroughCheck" Content="Click a traves del HUD" Foreground="White" Margin="0,0,0,4"/>
+
+        <TextBlock Text="Transparencia del HUD" Foreground="White" Margin="0,4,0,2"/>
+        <Grid Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="36"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Slider x:Name="OpacitySlider" Grid.Column="0" Minimum="0.15" Maximum="1" SmallChange="0.05" LargeChange="0.1" VerticalAlignment="Center" ValueChanged="OnOpacitySliderChanged"/>
+            <TextBlock x:Name="OpacityValueText" Grid.Column="1" Foreground="#808080" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+            <Button x:Name="ResetOpacityButton" Grid.Column="2" Content="Restablecer" FontSize="10" Padding="6,2" Margin="6,0,0,0" Click="OnResetOpacityClicked"/>
+        </Grid>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
             <CheckBox x:Name="CheckUpdatesCheck" Content="Comprobar actualizaciones al iniciar" Foreground="White"/>
             <TextBlock x:Name="VersionText" Foreground="#808080" FontSize="10" VerticalAlignment="Center" Margin="8,0,0,0"/>

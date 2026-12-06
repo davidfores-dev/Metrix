@@ -32,6 +32,12 @@ public sealed class HudSettings
     public bool Visible { get; set; } = true;
     public HudDisplayMode Mode { get; set; } = HudDisplayMode.Advanced;
 
+    // Overall opacity of the HUD window itself (background, border and text together, via
+    // Window.Opacity), separate from the semi-transparent background color already baked into
+    // AdvancedBorder/CompactBorder -- this is the user-facing "how see-through is the whole
+    // thing" control. 1.0 = fully opaque, matches every existing install's look unchanged.
+    public double HudOpacity { get; set; } = 1.0;
+
     // On by default -- gates the fire-and-forget GitHub-release check in App.RunStartup. Never
     // delays startup or installs anything by itself either way (see UpdateChecker); this just
     // lets someone who doesn't want the network call or the "reiniciar para actualizar" prompt
