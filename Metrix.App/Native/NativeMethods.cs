@@ -47,6 +47,20 @@ internal static class NativeMethods
     private const uint SwpNoSize = 0x0001;
     private const uint SwpNoActivate = 0x0010;
 
+    // Without this, SetWindowPos sends WM_WINDOWPOSCHANGING/CHANGED synchronously to every
+    // affected window in the z-order and blocks the CALLING thread until each one's message
+    // queue processes it. EnsureTopmost runs on the UI thread, every 500ms AND on every single
+    // foreground-change event system-wide (see RegisterForegroundChangedHook) -- if the
+    // foreground window at that moment (a fullscreen game under full GPU/CPU load) is slow to
+    // pump its queue, that one call can stall for a long time, and since this is WPF's only UI
+    // thread, EVERYTHING on it stalls with it: both DispatcherTimers, the graph, the FPS text,
+    // the whole app. That's what "toda la app se congela hasta que llega otro cambio de foco"
+    // actually was -- not the graph, not the data pipeline (which kept running fine on its own
+    // background ETW thread the whole time), but this one blocking Win32 call shared by
+    // everything that runs on the UI thread. SWP_ASYNCWINDOWPOS makes Windows post the request
+    // and return immediately instead of waiting for those other windows.
+    private const uint SwpAsyncWindowPos = 0x4000;
+
     private const uint ModControl = 0x0002;
     private const uint ModAlt = 0x0001;
     private const uint VkH = 0x48;
@@ -73,7 +87,7 @@ internal static class NativeMethods
     /// regardless of what else just grabbed the topmost band.
     /// </summary>
     public static void EnsureTopmost(IntPtr hwnd) =>
-        SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
 
     /// <summary>
     /// Fixes the HUD getting buried the instant a game (or any other window) launches and takes

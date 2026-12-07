@@ -29,23 +29,24 @@ public sealed class MetricsAggregator : IDisposable
     // queue, no WMI calls -- safe to poll much faster than the full snapshot (see
     // OverlayWindow's separate, faster frame timer) without adding the WMI-call overhead that
     // made the whole HUD feel laggy when everything shared one 500ms tick.
-    public (double fps, double fps1PercentLow, double frameTimeMs, double[] recentFrameTimesMs, bool available) ReadFrameOnly()
+    public (double fps, double fps1PercentLow, double frameTimeMs, (DateTime Timestamp, double Ms)[] recentFrames, bool available) ReadFrameOnly()
     {
-        var (fps, fps1PercentLow, frameTimeMs, recentFrameTimesMs) = _frame.ReadFrameStats();
-        if (recentFrameTimesMs.Length > 0)
+        var (fps, fps1PercentLow, frameTimeMs, recentFrames) = _frame.ReadFrameStats();
+        if (recentFrames.Length > 0)
         {
             _lastFps = fps;
             _lastFps1PercentLow = fps1PercentLow;
         }
-        return (fps, fps1PercentLow, frameTimeMs, recentFrameTimesMs, _frame.IsAvailable);
+        return (fps, fps1PercentLow, frameTimeMs, recentFrames, _frame.IsAvailable);
     }
 
     public MetricsSnapshot ReadSnapshot()
     {
         var (usedMb, totalMb) = _memory.ReadUsage();
-        var gpuUsage = _gpu.ReadUsagePercent();
-        var (vramUsedMb, vramTotalMb) = _gpu.ReadVram();
-        var secondaryGpu = _gpu.ReadSecondaryActiveAdapter(gpuUsage.AdapterName);
+        var gpuTick = _gpu.ReadTick();
+        var gpuUsage = gpuTick.Usage;
+        var (vramUsedMb, vramTotalMb) = (gpuTick.VramUsedMb, gpuTick.VramTotalMb);
+        var secondaryGpu = gpuTick.Secondary;
         var sensors = _gpu.ReadSensors();
 
         // Gigabyte's own BIOS WMI method works standalone (no third-party app needed) but only

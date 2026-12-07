@@ -64,9 +64,28 @@ public sealed class GpuMetricsService : IDisposable
 
     public void Dispose() => _sensorProvider?.Dispose();
 
-    public GpuUsageReading ReadUsagePercent()
+    // Single combined read result for one tick: usage% and VRAM for the active adapter, plus a
+    // secondary adapter if a second real GPU is also actively working. Computed from exactly one
+    // WMI "GPUEngine" query and one "GPUAdapterMemory" query per call -- ReadUsagePercent(),
+    // ReadVram() and ReadSecondaryActiveAdapter() used to each independently re-run those same
+    // two WMI queries (3x + 2x per tick, i.e. every 500ms), which is pure wasted WMI/COM overhead
+    // on top of whatever cost those queries already have.
+    public readonly record struct GpuTickReading(GpuUsageReading Usage, double VramUsedMb, double VramTotalMb, GpuAdapterReading? Secondary);
+
+    public GpuTickReading ReadTick()
     {
-        var perAdapter = ReadPerAdapterUsage3DPercent();
+        var usagePerAdapter = ReadPerAdapterUsage3DPercent();
+        var vramPerAdapter = ReadPerAdapterVramBytes();
+
+        var usage = ComputeUsage(usagePerAdapter);
+        var (vramUsedMb, vramTotalMb) = ComputeVram(usagePerAdapter, vramPerAdapter);
+        var secondary = ComputeSecondaryActiveAdapter(usage.AdapterName, usagePerAdapter, vramPerAdapter);
+
+        return new GpuTickReading(usage, vramUsedMb, vramTotalMb, secondary);
+    }
+
+    private GpuUsageReading ComputeUsage(Dictionary<int, double> perAdapter)
+    {
         if (perAdapter.Count == 0)
         {
             return new GpuUsageReading(0, null, false);
@@ -79,9 +98,8 @@ public sealed class GpuMetricsService : IDisposable
         return new GpuUsageReading(Math.Clamp(active.Value, 0, 100), name, multiple);
     }
 
-    public (double usedMb, double totalMb) ReadVram()
+    private (double usedMb, double totalMb) ComputeVram(Dictionary<int, double> usagePerAdapter, Dictionary<int, double> vramPerAdapter)
     {
-        var usagePerAdapter = ReadPerAdapterUsage3DPercent();
         var activePhysIndex = -1;
         if (usagePerAdapter.Count > 0)
         {
@@ -92,7 +110,6 @@ public sealed class GpuMetricsService : IDisposable
             }
         }
 
-        var vramPerAdapter = ReadPerAdapterVramBytes();
         if (vramPerAdapter.Count == 0)
         {
             return (0, _totalVramMb);
@@ -124,11 +141,10 @@ public sealed class GpuMetricsService : IDisposable
     // one, besides it rather than instead of it -- e.g. a Lossless Scaling-style setup where an
     // iGPU does frame generation while the dGPU renders the game. Returns null the vast
     // majority of the time (single-GPU systems, or a second real GPU that's simply idle).
-    public GpuAdapterReading? ReadSecondaryActiveAdapter(string? primaryAdapterName)
+    private GpuAdapterReading? ComputeSecondaryActiveAdapter(string? primaryAdapterName, Dictionary<int, double> usagePerAdapter, Dictionary<int, double> vramPerAdapter)
     {
         try
         {
-            var usagePerAdapter = ReadPerAdapterUsage3DPercent();
             if (usagePerAdapter.Count < 2)
             {
                 return null;
@@ -154,7 +170,6 @@ public sealed class GpuMetricsService : IDisposable
                 return null;
             }
 
-            var vramPerAdapter = ReadPerAdapterVramBytes();
             var usedMb = vramPerAdapter.TryGetValue(physIndex, out var bytes) ? bytes / 1024.0 / 1024.0 : 0;
             var totalMb = physIndex < _adapterTotalVramMbInOrder.Count ? _adapterTotalVramMbInOrder[physIndex] : 0;
             var effectiveTotalMb = totalMb > usedMb ? totalMb : 0;

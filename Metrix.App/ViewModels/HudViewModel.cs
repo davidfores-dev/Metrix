@@ -19,16 +19,25 @@ namespace Metrix.App.ViewModels;
 public sealed class HudViewModel : INotifyPropertyChanged
 {
     // Now holds real individual frame deltas (see MetricsSnapshot.RecentFrameTimesMs) instead of
-    // one sample per 500ms UI tick, so this needs to be large enough to cover a few seconds of
-    // actual frames rather than a few minutes of aliased ones -- e.g. ~5s at 120fps, ~2.5s at 240fps.
-    private const int FrameHistoryLength = 600;
+    // one sample per 500ms UI tick. OverlayWindow's graph plots a trailing GraphWindowSeconds
+    // (8s) window by real elapsed time, so this must hold at least that much real time even at
+    // high fps -- sized for up to ~360fps with headroom (360 * 8 = 2880), not just enough for a
+    // typical 60-120fps game. Too small a cap here was what made the graph collapse into one
+    // corner at high fps instead of spanning the canvas: there weren't enough buffered samples
+    // left to reach back the full 8 seconds.
+    private const int FrameHistoryLength = 3000;
 
     private readonly MetricsAggregator _aggregator;
     private readonly HudSettings _settings;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public ObservableCollection<double> FrameTimeHistory { get; } = new();
+    // Each entry keeps the real wall-clock moment it was measured alongside its ms value --
+    // OverlayWindow.UpdateFrameGraph plots by actual elapsed time (not by index), which is what
+    // makes the line scroll at a constant, smooth rate like RTSS/Afterburner's: a redraw with
+    // zero new frames doesn't jump the window, and a redraw with several new frames places each
+    // at its own true time offset instead of bunching them into one step.
+    public ObservableCollection<(DateTime Timestamp, double Ms)> FrameTimeHistory { get; } = new();
 
     public HudViewModel(MetricsAggregator aggregator, HudSettings settings)
     {
@@ -237,7 +246,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // instead of only moving once every 500ms like every other (WMI-backed) row.
     public async Task TickFrameAsync()
     {
-        var (fps, fps1PercentLow, frameTimeMs, recentFrameTimesMs, available) =
+        var (fps, fps1PercentLow, frameTimeMs, recentFrames, available) =
             await Task.Run(_aggregator.ReadFrameOnly);
 
         // At a 33ms cadence, a tick with no new Present since the last one is routine (anything
@@ -252,7 +261,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         // staying completely empty, instead of showing an idle "0" like it used to. Show an
         // explicit idle reading until the first real batch arrives, then switch to the
         // keep-last-value behavior.
-        if (available && recentFrameTimesMs.Length == 0)
+        if (available && recentFrames.Length == 0)
         {
             if (_hasEverHadFrameData)
             {
@@ -264,7 +273,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
             return;
         }
 
-        if (recentFrameTimesMs.Length > 0)
+        if (recentFrames.Length > 0)
         {
             _hasEverHadFrameData = true;
         }
@@ -274,9 +283,15 @@ public sealed class HudViewModel : INotifyPropertyChanged
             FpsLine = new TitledLine("FPS", _cachedGpuTitleBrush, $"{fps:0}  (1% low {fps1PercentLow:0})", _cachedGpuValueBrush);
             FrameTimeText = $"{frameTimeMs:0.0} ms";
 
-            foreach (var ms in recentFrameTimesMs)
+            // Each entry's Timestamp is the real one ETW captured for that present -- not
+            // reconstructed/approximated -- so FrameTimeHistory stays strictly chronological
+            // across tick boundaries (see FrameMetricsService.ReadFrameStats for why that matters:
+            // an approximated "now minus accumulated deltas" timestamp, independently anchored
+            // every tick, could occasionally land earlier than one already stored, tangling the
+            // graph's line instead of drawing it left-to-right).
+            foreach (var frame in recentFrames)
             {
-                FrameTimeHistory.Add(ms);
+                FrameTimeHistory.Add(frame);
             }
             while (FrameTimeHistory.Count > FrameHistoryLength)
             {
@@ -333,7 +348,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         // one ("15.9", "11.8").
         var ramTotalGb = Math.Round(snapshot.RamTotalMb / 1024.0);
         var ramValue = _settings.ShowRamAsFree
-            ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0} GB libres / {ramTotalGb:0} GB"
+            ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0} GB libres"
             : $"{snapshot.RamUsedMb / 1024.0:0.0} / {ramTotalGb:0} GB";
         RamLine = new TitledLine("RAM", cpuTitleBrush, ramValue, cpuValueBrush);
 
@@ -342,7 +357,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         {
             var vramTotalGb = Math.Round(snapshot.GpuVramTotalMb / 1024.0);
             vramValue = _settings.ShowVramAsFree
-                ? $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0} GB libres / {vramTotalGb:0} GB"
+                ? $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0} GB libres"
                 : $"{snapshot.GpuVramUsedMb / 1024.0:0.0} / {vramTotalGb:0} GB";
         }
         else
@@ -467,8 +482,8 @@ public sealed class HudViewModel : INotifyPropertyChanged
         {
             var compactRamTotalGb = Math.Round(snapshot.RamTotalMb / 1024.0);
             var ramValue = _settings.ShowRamAsFree
-                ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0}/{compactRamTotalGb:0}GB libres"
-                : $"{snapshot.RamUsedMb / 1024.0:0.0}GB";
+                ? $"{(snapshot.RamTotalMb - snapshot.RamUsedMb) / 1024.0:0.0}GB libres"
+                : $"{snapshot.RamUsedMb / 1024.0:0.0}/{compactRamTotalGb:0}GB";
             CompactLines.Add(new TitledLine("RAM", cpuTitleBrush, ramValue, cpuValueBrush));
         }
 
@@ -477,8 +492,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
             string vramValue;
             if (_settings.ShowVramAsFree && snapshot.GpuVramTotalMb > 0)
             {
+                vramValue = $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0}GB libres";
+            }
+            else if (snapshot.GpuVramTotalMb > 0)
+            {
                 var compactVramTotalGb = Math.Round(snapshot.GpuVramTotalMb / 1024.0);
-                vramValue = $"{(snapshot.GpuVramTotalMb - snapshot.GpuVramUsedMb) / 1024.0:0.0}/{compactVramTotalGb:0}GB libres";
+                vramValue = $"{snapshot.GpuVramUsedMb / 1024.0:0.0}/{compactVramTotalGb:0}GB";
             }
             else
             {

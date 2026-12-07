@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -23,19 +22,6 @@ public partial class OverlayWindow : Window
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _frameTimer;
     private IntPtr _hwnd;
-    private double _smoothedGraphMax = 33.0;
-
-    // Real frame deltas arrive irregularly (anything under ~60fps won't have one every single
-    // 33ms redraw) -- plotting FrameTimeHistory directly made the line's scroll speed lurch
-    // depending on how many (0, 1, or more) new frames happened to land in each tick. This
-    // buffer instead gets exactly one sample appended per redraw, always: the newest real frame
-    // time if one arrived since last redraw, otherwise a repeat of the last one -- same idea as
-    // RTSS/Afterburner's own graphs, which scroll at a constant rate tied to the display, not to
-    // the raw data's own (uneven) arrival rate.
-    private const int GraphSampleCapacity = 260;
-    private readonly List<double> _graphSamples = new();
-    private double _lastPlottedFrameTime;
-    private double? _lastSeenHistoryValue;
 
     public OverlayWindow(HudSettings settings)
     {
@@ -58,7 +44,20 @@ public partial class OverlayWindow : Window
         // FPS/frametime/graph get their own much faster timer, reading only the in-memory ETW
         // present queue (no WMI) -- that's what makes the graph move fluidly, like Afterburner's,
         // instead of only updating once every 500ms along with every other (WMI-backed) row.
-        _frameTimer = new DispatcherTimer(DispatcherPriority.Background)
+        //
+        // Priority is Normal, not Background: Background is the lowest active priority in WPF's
+        // dispatcher queue, so while a fullscreen game is hammering the CPU/GPU, this process's UI
+        // thread can go a long time between actually getting a turn to run this tick. Since the
+        // graph positions every point by true elapsed wall-clock time (see UpdateFrameGraph), a
+        // late tick doesn't draw a wrong position -- it draws the CORRECT position all at once,
+        // which is exactly what reads as "the line freezes, then jumps": the line was never wrong,
+        // the redraw was just starved. Normal priority (the same priority most WPF app code and
+        // input handling already runs at) keeps this tick from being starved without the visual
+        // corruption that came from DispatcherPriority.Render: that priority is tied to WPF's own
+        // internal layout/render pass semantics, not meant for app timers, and scheduling this
+        // tick there broke the graph canvas's clipping (the line appeared to cover the whole
+        // screen and stop updating until the game lost focus).
+        _frameTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
             Interval = TimeSpan.FromMilliseconds(33)
         };
@@ -163,12 +162,40 @@ public partial class OverlayWindow : Window
     // _refreshInProgress above but for the fast (33ms) timer.
     private bool _frameRefreshInProgress;
 
+    // TEMP DIAGNOSTIC: actual wall-clock gap between consecutive RefreshFrameDisplay calls --
+    // the 33ms DispatcherTimer interval is only a request, not a guarantee. Logs (throttled) any
+    // gap much larger than that, to find out whether the "line jumps in chunks instead of
+    // sliding smoothly" symptom is the tick itself running late/irregularly (software-rendering
+    // redraw cost eating into the interval) rather than anything in UpdateFrameGraph's math.
+    private DateTime _lastFrameTick = DateTime.MinValue;
+    private DateTime _lastTickGapLog = DateTime.MinValue;
+
     private async Task RefreshFrameDisplay()
     {
         if (_frameRefreshInProgress)
         {
             return;
         }
+
+        var now = DateTime.Now;
+        if (_lastFrameTick != DateTime.MinValue)
+        {
+            var gapMs = (now - _lastFrameTick).TotalMilliseconds;
+            if (gapMs > 80 && (now - _lastTickGapLog).TotalSeconds >= 1)
+            {
+                _lastTickGapLog = now;
+                try
+                {
+                    System.IO.File.AppendAllText(
+                        System.IO.Path.Combine(System.IO.Path.GetTempPath(), "metrix-diag.log"),
+                        $"[{now:O}] frame tick gap {gapMs:0}ms (expected ~33ms)\n");
+                }
+                catch
+                {
+                }
+            }
+        }
+        _lastFrameTick = now;
 
         _frameRefreshInProgress = true;
         try
@@ -185,13 +212,13 @@ public partial class OverlayWindow : Window
         UpdateFrameGraph();
     }
 
-    /// <summary>Renders a title+value row as two colored Runs: the title in its hardware-brand
-    /// color, the value in its own fixed (never themeable) severity color.</summary>
+    /// <summary>Renders a title+value row as two colored, bold Runs: the title in its
+    /// hardware-brand color, the value in its own fixed (never themeable) severity color.</summary>
     private static void SetTitledText(TextBlock block, HudViewModel.TitledLine line)
     {
         block.Inlines.Clear();
-        block.Inlines.Add(new Run(line.Title) { Foreground = line.TitleBrush });
-        block.Inlines.Add(new Run(" " + line.Value) { Foreground = line.ValueBrush });
+        block.Inlines.Add(new Run(line.Title) { Foreground = line.TitleBrush, FontWeight = FontWeights.Bold });
+        block.Inlines.Add(new Run(" " + line.Value) { Foreground = line.ValueBrush, FontWeight = FontWeights.Bold });
     }
 
     /// <summary>Same per-item coloring as every Advanced row, strung into the one compact line
@@ -208,8 +235,8 @@ public partial class OverlayWindow : Window
                 CompactTextBlock.Inlines.Add(new Run("   |   ") { Foreground = System.Windows.Media.Brushes.White });
             }
 
-            CompactTextBlock.Inlines.Add(new Run(lines[i].Title) { Foreground = lines[i].TitleBrush });
-            CompactTextBlock.Inlines.Add(new Run(" " + lines[i].Value) { Foreground = lines[i].ValueBrush });
+            CompactTextBlock.Inlines.Add(new Run(lines[i].Title) { Foreground = lines[i].TitleBrush, FontWeight = FontWeights.Bold });
+            CompactTextBlock.Inlines.Add(new Run(" " + lines[i].Value) { Foreground = lines[i].ValueBrush, FontWeight = FontWeights.Bold });
         }
     }
 
@@ -223,88 +250,252 @@ public partial class OverlayWindow : Window
 
         foreach (var line in _viewModel.CpuCoreLines)
         {
-            var block = new TextBlock { FontFamily = CpuFreqTextBlock.FontFamily, FontSize = 12 };
+            var block = new TextBlock
+            {
+                FontFamily = CpuFreqTextBlock.FontFamily,
+                FontSize = 12,
+                Effect = (System.Windows.Media.Effects.Effect)FindResource("TextOutline")
+            };
             SetTitledText(block, line);
             CpuCoresDetailPanel.Children.Add(block);
         }
     }
 
+    // Width, in seconds of real wall-clock time, that the canvas spans. A sample is positioned by
+    // (now - sample.Timestamp), never by its index in the history list -- that's what makes a new
+    // frame enter at the right edge and glide left at a constant rate, instead of the whole trace
+    // jumping in discrete steps every redraw.
+    private const double GraphWindowSeconds = 15.0;
+
+    // Fixed Y-axis ceiling -- never recalculated from what's currently on screen. Any kind of
+    // auto-scaling (by the window's max, a percentile, a short recent slice) rescales every point
+    // already drawn the instant a spike enters or leaves, which makes the chart misrepresent its
+    // own history from one frame to the next. 50ms is comfortably above normal frame times, so
+    // ordinary play reads as a calm, nearly flat line near the bottom and a real stutter reads as
+    // a tall narrow peak at its true proportional height -- a 1ms wobble moves the line ~1/50th of
+    // the way up, which is correctly almost nothing; a frame slower than 50ms simply clips flat at
+    // the top instead of moving the axis for everyone else.
+    private const double GraphMaxMs = 50.0;
+
     private void UpdateFrameGraph()
     {
-        // Resample the irregular real-frame history onto this call's own fixed cadence: exactly
-        // one sample appended per redraw, always -- the newest real frame time if one arrived
-        // since the last redraw, otherwise a repeat of the last one. This is what makes the line
-        // scroll at a constant, fluid rate (like RTSS/Afterburner) instead of lurching forward by
-        // an uneven amount depending how many real frames happened to land in each 33ms tick.
-        var history = _viewModel.FrameTimeHistory;
-        if (history.Count > 0)
-        {
-            var newest = history[^1];
-            if (_lastSeenHistoryValue is null || newest != _lastSeenHistoryValue.Value)
-            {
-                _lastPlottedFrameTime = newest;
-                _lastSeenHistoryValue = newest;
-            }
-        }
+        // ActualWidth, not Width: the canvas now stretches to fill the card's real width (which
+        // varies with whatever text line ends up longest, e.g. the GPU or CPU block) instead of
+        // a hardcoded 160 that left a gap between the graph and the card's actual left/right
+        // edges. Width stays NaN (unset/"auto") once the canvas stretches instead of using a
+        // fixed size, so it can no longer be read directly -- ActualWidth is the real, already
+        // laid-out pixel width.
+        var width = FrameGraphCanvas.ActualWidth;
+        var height = FrameGraphCanvas.ActualHeight;
+        var now = DateTime.Now;
 
-        if (_lastSeenHistoryValue is not null)
+        // Before the first real layout pass (e.g. the very first tick after launch), ActualWidth
+        // is still 0 -- dividing GraphWindowSeconds by that below to get the bucket duration would
+        // produce Infinity/NaN instead of a normal small number. Nothing useful to draw yet anyway.
+        if (width <= 0 || height <= 0)
         {
-            _graphSamples.Add(_lastPlottedFrameTime);
-            while (_graphSamples.Count > GraphSampleCapacity)
-            {
-                _graphSamples.RemoveAt(0);
-            }
-        }
-
-        if (_graphSamples.Count < 2)
-        {
-            FrameGraphLine.Points.Clear();
+            FrameGraphLine.Data = null;
             return;
         }
 
-        var width = FrameGraphCanvas.Width;
-        var height = FrameGraphCanvas.Height;
+        var history = _viewModel.FrameTimeHistory;
 
-        // Scale to a multiple of the typical (average) frame time, not the single worst spike in
-        // view: tying the axis to history.Max() meant one brief, modest-in-absolute-terms hitch
-        // (e.g. 4ms baseline spiking to 8ms) redefined the whole chart's height, squashing all the
-        // real, expected baseline variance into a flat-looking line. A real hitch still shows --
-        // Math.Min(.../max, 1.0) below already clips anything over the scale into a flat-topped
-        // peak instead of stretching the axis to fit it, same as RTSS/Afterburner's own graphs.
-        var targetMax = Math.Max(_graphSamples.Average() * 2.0, 8.0);
-        _smoothedGraphMax = targetMax > _smoothedGraphMax
-            ? targetMax
-            : Math.Max(targetMax, _smoothedGraphMax * 0.9);
-        var max = _smoothedGraphMax;
+        // The window is a CONSTANT GraphWindowSeconds wide from the very first tick, never
+        // stretched from a smaller starting value while real history is still young. A shorter,
+        // growing window was tried to avoid an earlier "growing like a worm" artifact, but
+        // growing it over time was itself the problem: for any bucket at fixed age "a" (real
+        // seconds since it was recorded), its position is width*(1 - (elapsed-a)/W) -- when W
+        // (effectiveWindowSeconds) is constant, every bucket's speed across the screen (the
+        // derivative of that position w.r.t. time) is the same constant -width/W regardless of
+        // its own age, true rigid-conveyor-belt motion. But while W was still growing towards
+        // GraphWindowSeconds, that speed worked out to -width*a/elapsed^2 -- shrinking toward zero
+        // for whichever bucket was currently oldest, meaning it visibly slowed down and let new
+        // buckets entering at the right pile up behind it instead of flowing through at the same
+        // steady rate ("no avanza la linea, se acumulan los puntos, se comprime" -- a "folding"
+        // of the line, not a real worm). A constant W has no such slowdown: the first ever bucket
+        // simply enters at the right edge and crosses to the left edge over exactly
+        // GraphWindowSeconds of real time, at the exact same steady rate every other bucket ever
+        // will -- the left portion is just empty until enough real time has passed to reach it,
+        // which is the correct, honest picture (there IS no real data back there yet).
+        var effectiveWindowSeconds = GraphWindowSeconds;
+        var windowStart = now.AddSeconds(-effectiveWindowSeconds);
 
-        // A capped/high-FPS game's raw per-frame deltas naturally ping-pong between two close
-        // values (e.g. 4.0ms / 4.3ms) purely from Windows timer-resolution quantization, not any
-        // real variance -- plotted raw, that alternation reads as a constant "wobbling wave" even
-        // on a perfectly steady game. A short trailing moving average cancels that frame-to-frame
-        // alternation while still tracking a genuine multi-frame hitch (which lasts far longer
-        // than this window) almost immediately.
-        const int SmoothingWindow = 6;
-        var smoothed = new double[_graphSamples.Count];
-        double runningSum = 0;
-        for (var i = 0; i < _graphSamples.Count; i++)
+        // Every real per-frame sample still inside the trailing time window, nothing averaged and
+        // nothing invented -- this is the same raw, one-point-per-frame data RTSS/Afterburner
+        // plot, just read straight from FrameTimeHistory with no further processing yet.
+        //
+        // Buckets are keyed by an ABSOLUTE time slot (the sample's own timestamp divided by a
+        // fixed bucket duration), not by a position recomputed every tick from "elapsed time since
+        // now". That distinction is the whole fix for the "tiembla como gelatina" bug: with a
+        // now-relative bucket index, the exact same two real samples can land in the same bucket
+        // on one tick (so the MAX of the two wins and gets drawn) and in two adjacent buckets on
+        // the very next tick purely because "now" moved on a few milliseconds -- nothing about the
+        // real data changed, but which sample "wins" at a given spot flips back and forth, which
+        // reads as the peak's height and slope constantly jittering. Keyed by absolute time, a
+        // given real sample always belongs to the same bucket forever; only that bucket's SCREEN
+        // POSITION slides smoothly to the left as time passes (a rigid scroll), so a bucket's
+        // winning value never flips once established -- it only updates when a genuinely new
+        // sample for that same slot arrives, which is real data, not jitter.
+        var bucketDurationSeconds = GraphWindowSeconds / width;
+        var bucketDurationTicks = Math.Max(1, (long)(bucketDurationSeconds * TimeSpan.TicksPerSecond));
+
+        // The bucket "now" itself falls into is still being filled -- more real samples can land
+        // in it on every subsequent tick for as long as "now" stays inside its time span. Its
+        // running MAX-so-far is tracked separately (currentBucketMaxMs) rather than mixed into
+        // bucketMaxByIndex below, but it is rendered with the exact same formula (the bucket's own
+        // canonical start time, the same MAX-of-samples-seen value) that bucketMaxByIndex will
+        // permanently hold for this same index the instant it closes -- so the transition from
+        // "live" to "settled" changes nothing about how that point is drawn, no jump in either
+        // direction. An earlier version instead plotted the single newest raw sample at its own
+        // exact timestamp while live, then switched to the bucket-start time once settled: those
+        // are two different x positions for the same bucket, so every single bucket handoff (every
+        // ~93ms) jumped the tip sideways -- that's what read as "la punta parece una llama,
+        // moviendose de izquierda a derecha".
+        var nowBucketIndex = now.Ticks / bucketDurationTicks;
+        double? currentBucketMaxMs = null;
+
+        var bucketMaxByIndex = new Dictionary<long, double>();
+        var sampleCount = 0;
+
+        for (var i = history.Count - 1; i >= 0; i--)
         {
-            runningSum += _graphSamples[i];
-            if (i >= SmoothingWindow)
+            var sample = history[i];
+            if (sample.Timestamp < windowStart)
             {
-                runningSum -= _graphSamples[i - SmoothingWindow];
+                break;
             }
-            smoothed[i] = runningSum / Math.Min(i + 1, SmoothingWindow);
+
+            sampleCount++;
+
+            var bucketIndex = sample.Timestamp.Ticks / bucketDurationTicks;
+            if (bucketIndex == nowBucketIndex)
+            {
+                if (currentBucketMaxMs is not { } currentExisting || sample.Ms > currentExisting)
+                {
+                    currentBucketMaxMs = sample.Ms;
+                }
+
+                continue;
+            }
+
+            // At real gameplay fps the window holds far more real samples than there are
+            // buckets -- several per bucket. Taking the MAX of each bucket (never an average) is
+            // what keeps a genuine spike fully visible while collapsing jitter that would land on
+            // the very same pixel anyway into the single value it would actually render as; that
+            // collapsing is a rendering necessity, not smoothing of real data.
+            if (!bucketMaxByIndex.TryGetValue(bucketIndex, out var existing) || sample.Ms > existing)
+            {
+                bucketMaxByIndex[bucketIndex] = sample.Ms;
+            }
         }
 
-        var points = new PointCollection();
-        for (var i = 0; i < smoothed.Length; i++)
+        if (sampleCount < 2)
         {
-            var x = width * i / (smoothed.Length - 1);
-            var y = height - height * Math.Min(smoothed[i] / max, 1.0);
-            points.Add(new System.Windows.Point(x, y));
+            FrameGraphLine.Data = null;
+            return;
         }
 
-        FrameGraphLine.Points = points;
+        // A gap this wide in real TIME (expressed as a pixel distance, since x is a strictly
+        // linear function of elapsed time at a fixed effectiveWindowSeconds -- a fixed time gap is
+        // the same pixel gap everywhere on the axis) between two consecutive points means there is
+        // nothing real to connect them with -- the line should break there instead of Path drawing
+        // a straight segment across the outage (alt-tab, a loading screen, the pid-tracker still
+        // debouncing a new process), which used to read as real motion -- "pinta rayas donde no
+        // hay informacion". Each run of points with no outage between them becomes its own
+        // separate figure, with nothing drawn in the gaps.
+        const double maxGapSeconds = 0.25;
+        var maxGapPixels = maxGapSeconds / effectiveWindowSeconds * width;
+
+        var figures = new List<List<System.Windows.Point>>();
+        List<System.Windows.Point>? currentFigure = null;
+
+        void AddPoint(double x, double y)
+        {
+            if (currentFigure is { Count: > 0 } last && x - last[^1].X > maxGapPixels)
+            {
+                figures.Add(currentFigure!);
+                currentFigure = null;
+            }
+
+            currentFigure ??= new List<System.Windows.Point>();
+            currentFigure.Add(new System.Windows.Point(x, y));
+        }
+
+        foreach (var bucketIndex in bucketMaxByIndex.Keys.OrderBy(k => k))
+        {
+            // The bucket's own canonical start time (bucketIndex * bucketDurationTicks), never the
+            // position of whichever sample happened to win it -- this is what makes the x position
+            // a smooth, continuous function of "now" alone (a rigid left-scroll) instead of
+            // something that can hop around as a different sample wins the same bucket.
+            var bucketTime = new DateTime(bucketIndex * bucketDurationTicks);
+            var elapsedSeconds = (now - bucketTime).TotalSeconds;
+            var x = width * (1.0 - elapsedSeconds / effectiveWindowSeconds);
+            if (x < 0 || x >= width)
+            {
+                continue;
+            }
+
+            var y = height - height * Math.Min(bucketMaxByIndex[bucketIndex] / GraphMaxMs, 1.0);
+            AddPoint(x, y);
+        }
+
+        // The live tip -- the still-forming current bucket's running MAX, drawn with the exact
+        // same bucket-start-time x formula used above so it lines up with no jump the instant it
+        // settles into bucketMaxByIndex (see the big comment where currentBucketMaxMs is tracked).
+        if (currentBucketMaxMs is { } liveMs)
+        {
+            var bucketTime = new DateTime(nowBucketIndex * bucketDurationTicks);
+            var elapsedSeconds = (now - bucketTime).TotalSeconds;
+            var x = width * (1.0 - elapsedSeconds / effectiveWindowSeconds);
+            if (x >= 0 && x <= width)
+            {
+                var y = height - height * Math.Min(liveMs / GraphMaxMs, 1.0);
+                AddPoint(x, y);
+            }
+        }
+
+        if (currentFigure is { Count: > 0 })
+        {
+            figures.Add(currentFigure);
+        }
+
+        // The newest real sample can land anywhere from "right at the edge" to noticeably short
+        // of it -- the current frame simply hasn't been read yet on this particular tick (ETW
+        // delivery, however fast, is never perfectly instantaneous). Leaving the trace stop
+        // wherever the last real bucket happened to land reopened a visible gap at the right edge
+        // every time that happens, the same empty-looking "hueco" the Flush() fix was meant to
+        // get rid of. Extending the last real point flat out to the true right edge (reusing its
+        // own Ms, not inventing a new value) hides that normal one-tick lag -- but only when that
+        // last point is itself recent: if the data has genuinely stopped (same outage as above,
+        // just still ongoing right now), its last point can be seconds old, and stretching it all
+        // the way to "now" would paint the exact same fake "everything is fine" raya this whole
+        // fix is removing elsewhere.
+        if (figures.Count > 0)
+        {
+            var lastFigure = figures[^1];
+            var lastPointElapsedSeconds = effectiveWindowSeconds * (1.0 - lastFigure[^1].X / width);
+            if (lastPointElapsedSeconds <= maxGapSeconds && lastFigure[^1].X < width)
+            {
+                lastFigure.Add(new System.Windows.Point(width, lastFigure[^1].Y));
+            }
+        }
+
+        var geometry = new PathGeometry();
+        foreach (var figure in figures)
+        {
+            if (figure.Count < 2)
+            {
+                // A single isolated real sample with real outages on both sides -- nothing to
+                // draw a line to, so it would render as a stray dot rather than a stroke anyway.
+                continue;
+            }
+
+            var pathFigure = new PathFigure { StartPoint = figure[0], IsClosed = false, IsFilled = false };
+            pathFigure.Segments.Add(new PolyLineSegment(figure.Skip(1), isStroked: true));
+            geometry.Figures.Add(pathFigure);
+        }
+
+        FrameGraphLine.Data = geometry;
     }
 
     public void SetLocked(bool locked)

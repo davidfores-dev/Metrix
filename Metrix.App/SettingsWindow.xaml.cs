@@ -94,6 +94,18 @@ public partial class SettingsWindow : Window
     // -- dragging the slider is meant to show the HUD's actual see-through-ness right away.
     private void OnOpacitySliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        // The Slider's Minimum="0.15" in XAML coerces its default Value (0) up into range the
+        // instant InitializeComponent() sets that property -- which fires this handler before
+        // the constructor body has run at all, so _settings is still null and OpacityValueText
+        // hasn't even been assigned yet (it's declared later in the XAML). That's what crashed
+        // every single time Settings was opened. The constructor's own
+        // "OpacitySlider.Value = settings.HudOpacity" line right after InitializeComponent()
+        // re-raises this for real once construction is actually done.
+        if (_settings is null)
+        {
+            return;
+        }
+
         UpdateOpacityValueText();
         _settings.HudOpacity = OpacitySlider.Value;
         _settings.Save();

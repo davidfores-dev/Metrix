@@ -13,6 +13,13 @@
         MouseMove="OnMouseMove"
         MouseLeftButtonUp="OnMouseLeftButtonUp">
 
+    <Window.Resources>
+        <!-- A soft, centered (ShadowDepth=0) near-black halo around every HUD text glyph, thin
+             enough (small BlurRadius) to read as a 1px outline rather than a blur: keeps every
+             label/value legible over any game background, light or dark, behind the overlay. -->
+        <DropShadowEffect x:Key="TextOutline" Color="Black" BlurRadius="3" ShadowDepth="0" Opacity="1"/>
+    </Window.Resources>
+
     <!-- Modo avanzado: caja en la esquina elegida, con todos los datos -->
     <Grid>
         <Border x:Name="AdvancedBorder"
@@ -24,27 +31,27 @@
             <Grid>
                 <StackPanel MinWidth="170">
                     <!-- Prioridad 1: FPS/frametime -->
-                    <TextBlock x:Name="FpsTextBlock" FontFamily="Consolas" FontSize="13" FontWeight="Bold"/>
-                    <TextBlock x:Name="FrameTimeTextBlock" Foreground="#29B6F6" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
-                    <Canvas x:Name="FrameGraphCanvas" Height="40" Width="160" Margin="0,4,0,0" ClipToBounds="True">
-                        <Polyline x:Name="FrameGraphLine" Stroke="#7CFC00" StrokeThickness="1.2"/>
+                    <TextBlock x:Name="FpsTextBlock" FontFamily="Consolas" FontSize="13" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="FrameTimeTextBlock" Foreground="#29B6F6" FontFamily="Consolas" FontSize="13" FontWeight="Bold" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
+                    <Canvas x:Name="FrameGraphCanvas" Height="40" HorizontalAlignment="Stretch" Margin="0,4,0,0" ClipToBounds="True">
+                        <Path x:Name="FrameGraphLine" Stroke="#7CFC00" StrokeThickness="1.2"/>
                     </Canvas>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
                     <!-- Bloque GPU: todo lo de la tarjeta gráfica junto -->
-                    <TextBlock x:Name="GpuTextBlock" FontFamily="Consolas" FontSize="13" FontWeight="Bold" MouseLeftButtonDown="OnNameTextMouseDown"/>
+                    <TextBlock x:Name="GpuTextBlock" FontFamily="Consolas" FontSize="13" MouseLeftButtonDown="OnNameTextMouseDown" Effect="{StaticResource TextOutline}"/>
                     <!-- Solo visible cuando una segunda GPU real esta trabajando a la vez (ej.
                          iGPU haciendo frame generation mientras la dGPU renderiza el juego). -->
-                    <TextBlock x:Name="SecondaryGpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed"/>
-                    <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
-                    <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
-                    <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="SecondaryGpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
                     <!-- Bloque CPU: todo lo del procesador (y la RAM, que es suya) junto -->
-                    <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" FontWeight="Bold" MouseLeftButtonDown="OnNameTextMouseDown"/>
-                    <TextBlock x:Name="CpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
-                    <TextBlock x:Name="CpuFreqTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" MouseLeftButtonDown="OnNameTextMouseDown" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="CpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="CpuFreqTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <StackPanel x:Name="CpuCoresDetailPanel" Margin="0,1,0,0"/>
-                    <TextBlock x:Name="RamTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="RamTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -56,7 +63,7 @@
                 Visibility="Collapsed">
             <Grid>
                 <TextBlock x:Name="CompactTextBlock" Foreground="White" FontFamily="Consolas"
-                           FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                           FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center" Effect="{StaticResource TextOutline}"/>
             </Grid>
         </Border>
     </Grid>

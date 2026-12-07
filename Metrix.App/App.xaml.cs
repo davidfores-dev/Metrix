@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
+using System.Threading;
 using System.Windows;
 using System.Windows.Forms;
 using Metrix.App.Services;
@@ -16,10 +17,23 @@ public partial class App : Application
 
     private NotifyIcon? _trayIcon;
     private OverlayWindow? _overlay;
+    private Mutex? _singleInstanceMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        // Forces WPF to composite this app's windows on the CPU instead of through the GPU.
+        // The overlay is a separate, non-hooked window (by design -- that's what keeps it
+        // anti-cheat-safe), so unlike RTSS/Afterburner (drawn directly into the game's own
+        // already-rendering frame) it depends on Windows actually scheduling GPU time to
+        // recomposite it. Confirmed today that the process never hangs (Responding stays true,
+        // the ETW data pipeline keeps flowing in real time) while the overlay still visibly
+        // freezes on screen only during real gameplay, never on the desktop -- that split points
+        // at GPU composition contention with the game, not a bug in Metrix's own code. Rendering
+        // in software removes Metrix from that contention entirely, at the cost of using CPU
+        // instead of GPU to draw a handful of text rows and a 160x40 line graph, which is cheap.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
 
         AppDomain.CurrentDomain.UnhandledException += (_, ex) =>
             LogCrash(ex.ExceptionObject as Exception);
@@ -42,6 +56,20 @@ public partial class App : Application
 
     private void RunStartup()
     {
+        // A second Metrix process running at the same time (the user launching it twice, or a
+        // redeploy that starts the new build before the old process has fully exited) would
+        // show two fully independent, overlapping HUD windows -- doubling every element,
+        // including the FPS/frametime graph, instead of replacing the first one. This Mutex (one
+        // per machine session, named so an elevated and a non-elevated instance still see each
+        // other) makes every instance past the first one exit immediately instead of running
+        // alongside it.
+        _singleInstanceMutex = new Mutex(true, "Global\\Metrix-SingleInstance-7F3B1C2A9E41", out var createdNew);
+        if (!createdNew)
+        {
+            Shutdown();
+            return;
+        }
+
         // FPS/frametime is the main reason this app exists, and it only works elevated
         // (starting a real-time ETW session needs SeSystemProfilePrivilege). Relaunch
         // elevated automatically instead of relying on the user remembering "Run as
@@ -49,6 +77,10 @@ public partial class App : Application
         // unelevated: every other metric still works, only FPS stays unavailable.
         if (!IsElevated() && TryRelaunchElevated())
         {
+            // Release before shutting down (rather than relying on process exit to release it)
+            // so the newly-launched elevated instance never has to wait on this one actually
+            // finishing teardown before it can acquire the Mutex itself.
+            _singleInstanceMutex.ReleaseMutex();
             Shutdown();
             return;
         }
@@ -150,7 +182,23 @@ public partial class App : Application
         menu.Items.Add(new ToolStripSeparator());
 
         var settingsItem = new ToolStripMenuItem("Configuracion...");
-        settingsItem.Click += (_, _) => overlay.OpenSettings();
+        settingsItem.Click += (_, _) =>
+        {
+            try
+            {
+                overlay.OpenSettings();
+            }
+            catch (Exception ex)
+            {
+                // A ToolStripMenuItem.Click handler runs inside WinForms' own exception
+                // handling (NotifyIcon pulls in just enough WinForms machinery to intercept this
+                // before it ever reaches our WPF DispatcherUnhandledException hook below), which
+                // is what was popping that ugly "Object reference not set..." WinForms dialog
+                // instead of going through LogCrash -- catching it here routes it the same place
+                // every other crash goes.
+                LogCrash(ex);
+            }
+        };
         menu.Items.Add(settingsItem);
 
         menu.Items.Add(new ToolStripSeparator());
