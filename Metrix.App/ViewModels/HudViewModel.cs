@@ -241,6 +241,13 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // has had at least one non-empty batch) -- see TickFrameAsync below.
     private bool _hasEverHadFrameData;
 
+    // Last time a batch with at least one real new frame arrived. Used to tell a brief, routine
+    // gap (sub-60fps play simply not producing 2 fresh presents every 33ms poll -- keep the last
+    // reading, no flicker) apart from a sustained one (the game closed, or a loading screen with
+    // nothing rendering at all) -- see TickFrameAsync below.
+    private DateTime _lastFrameDataTimestamp = DateTime.MinValue;
+    private static readonly TimeSpan FrameDataStaleAfter = TimeSpan.FromSeconds(2);
+
     // FPS/frametime/graph only, read straight from the in-memory ETW present queue (no WMI) --
     // called from OverlayWindow's separate, much faster timer so the graph actually looks fluid
     // instead of only moving once every 500ms like every other (WMI-backed) row.
@@ -263,7 +270,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         // keep-last-value behavior.
         if (available && recentFrames.Length == 0)
         {
-            if (_hasEverHadFrameData)
+            if (_hasEverHadFrameData && DateTime.Now - _lastFrameDataTimestamp < FrameDataStaleAfter)
             {
                 return;
             }
@@ -276,6 +283,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
         if (recentFrames.Length > 0)
         {
             _hasEverHadFrameData = true;
+            _lastFrameDataTimestamp = DateTime.Now;
         }
 
         if (available)
