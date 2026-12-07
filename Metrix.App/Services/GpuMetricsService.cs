@@ -35,6 +35,7 @@ public readonly record struct GpuAdapterReading(string Name, GpuVendor Vendor, d
 public sealed class GpuMetricsService : IDisposable
 {
     private static readonly Regex PhysIndexPattern = new(@"phys_(\d+)", RegexOptions.Compiled);
+    private static readonly Regex EngIndexPattern = new(@"phys_\d+_eng_\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex VenDevPattern = new(@"VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     // Fallback only, used when the active adapter's index isn't known (e.g. 0% usage that
@@ -170,6 +171,11 @@ public sealed class GpuMetricsService : IDisposable
     // utilization percentage for that adapter.
     private Dictionary<int, double> ReadPerAdapterUsage3DPercent()
     {
+        // Same method as Task Manager: sum every process's share of each individual engine
+        // ("eng_N"), then the adapter's load is its busiest engine. Counting only engtype_3D read
+        // ~8% in D3D12 games such as Shadow of the Tomb Raider, which do most of their work on
+        // compute queues, while RTSS/the driver showed ~97%.
+        var perEngine = new Dictionary<(int phys, string eng), double>();
         var perAdapter = new Dictionary<int, double>();
         try
         {
@@ -179,7 +185,8 @@ public sealed class GpuMetricsService : IDisposable
             foreach (ManagementObject obj in searcher.Get())
             {
                 var name = obj["Name"] as string ?? string.Empty;
-                if (!name.Contains("engtype_3D", StringComparison.OrdinalIgnoreCase))
+                var engMatch = EngIndexPattern.Match(name);
+                if (!engMatch.Success)
                 {
                     continue;
                 }
@@ -199,7 +206,13 @@ public sealed class GpuMetricsService : IDisposable
                     continue;
                 }
 
-                perAdapter[physIndex] = perAdapter.GetValueOrDefault(physIndex) + value;
+                var key = (physIndex, engMatch.Value.ToLowerInvariant());
+                perEngine[key] = perEngine.GetValueOrDefault(key) + value;
+            }
+
+            foreach (var ((phys, _), engineTotal) in perEngine)
+            {
+                perAdapter[phys] = Math.Max(perAdapter.GetValueOrDefault(phys), engineTotal);
             }
         }
         catch

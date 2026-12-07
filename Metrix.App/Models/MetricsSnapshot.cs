@@ -28,8 +28,11 @@ public sealed class MetricsSnapshot
     public double RamUsedMb { get; set; }
     public double RamTotalMb { get; set; }
 
+    // FPS/frametime are read on their own separate, much faster path (see
+    // MetricsAggregator.ReadFrameOnly / HudViewModel.TickFrameAsync) -- these two are the last
+    // values read there, just along for the ride here so compact mode's FPS row has something
+    // to show without this (WMI-backed, much slower) snapshot needing its own ETW read.
     public double Fps { get; set; }
     public double Fps1PercentLow { get; set; }
-    public double FrameTimeMs { get; set; }
     public bool FrameMetricsAvailable { get; set; }
 }

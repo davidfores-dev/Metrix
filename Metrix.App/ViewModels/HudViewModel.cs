@@ -18,7 +18,10 @@ namespace Metrix.App.ViewModels;
 
 public sealed class HudViewModel : INotifyPropertyChanged
 {
-    private const int FrameHistoryLength = 120;
+    // Now holds real individual frame deltas (see MetricsSnapshot.RecentFrameTimesMs) instead of
+    // one sample per 500ms UI tick, so this needs to be large enough to cover a few seconds of
+    // actual frames rather than a few minutes of aliased ones -- e.g. ~5s at 120fps, ~2.5s at 240fps.
+    private const int FrameHistoryLength = 600;
 
     private readonly MetricsAggregator _aggregator;
     private readonly HudSettings _settings;
@@ -219,6 +222,74 @@ public sealed class HudViewModel : INotifyPropertyChanged
         ApplyTick(snapshot);
     }
 
+    // GPU vendor essentially never changes mid-session, so caching the brushes from the last
+    // full (WMI) tick is enough to color FpsLine correctly without this fast path ever touching
+    // WMI itself.
+    private Brush _cachedGpuTitleBrush = NeutralBrush;
+    private Brush _cachedGpuValueBrush = NeutralBrush;
+
+    // Tracks whether we've ever actually computed a real FPS reading (i.e. recentFrameTimesMs
+    // has had at least one non-empty batch) -- see TickFrameAsync below.
+    private bool _hasEverHadFrameData;
+
+    // FPS/frametime/graph only, read straight from the in-memory ETW present queue (no WMI) --
+    // called from OverlayWindow's separate, much faster timer so the graph actually looks fluid
+    // instead of only moving once every 500ms like every other (WMI-backed) row.
+    public async Task TickFrameAsync()
+    {
+        var (fps, fps1PercentLow, frameTimeMs, recentFrameTimesMs, available) =
+            await Task.Run(_aggregator.ReadFrameOnly);
+
+        // At a 33ms cadence, a tick with no new Present since the last one is routine (anything
+        // under ~60fps won't have 2 fresh frames every single 33ms window) -- it means "nothing
+        // to report yet", not "0 fps". Leaving FpsLine/FrameTimeText untouched keeps the last
+        // real reading on screen instead of flashing to "FPS 0" every other tick, which is what
+        // made both FPS and 1% low look like they were jolting/broken.
+        //
+        // But that guard only makes sense once we've actually shown a real reading at least once
+        // -- otherwise (no game in foreground yet, e.g. sitting on the desktop) it left FpsLine
+        // stuck on its construction-time placeholder ("--") forever, with FrameTimeText/the graph
+        // staying completely empty, instead of showing an idle "0" like it used to. Show an
+        // explicit idle reading until the first real batch arrives, then switch to the
+        // keep-last-value behavior.
+        if (available && recentFrameTimesMs.Length == 0)
+        {
+            if (_hasEverHadFrameData)
+            {
+                return;
+            }
+
+            FpsLine = new TitledLine("FPS", _cachedGpuTitleBrush, "0  (1% low 0)", _cachedGpuValueBrush);
+            FrameTimeText = "0.0 ms";
+            return;
+        }
+
+        if (recentFrameTimesMs.Length > 0)
+        {
+            _hasEverHadFrameData = true;
+        }
+
+        if (available)
+        {
+            FpsLine = new TitledLine("FPS", _cachedGpuTitleBrush, $"{fps:0}  (1% low {fps1PercentLow:0})", _cachedGpuValueBrush);
+            FrameTimeText = $"{frameTimeMs:0.0} ms";
+
+            foreach (var ms in recentFrameTimesMs)
+            {
+                FrameTimeHistory.Add(ms);
+            }
+            while (FrameTimeHistory.Count > FrameHistoryLength)
+            {
+                FrameTimeHistory.RemoveAt(0);
+            }
+        }
+        else
+        {
+            FpsLine = new TitledLine("FPS", _cachedGpuTitleBrush, "ejecuta como administrador", NeutralBrush);
+            FrameTimeText = string.Empty;
+        }
+    }
+
     private void ApplyTick(MetricsSnapshot snapshot)
     {
         var cpuTitleBrush = CpuTitleBrush(snapshot.CpuVendor);
@@ -323,23 +394,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
             CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, "N/D", cpuValueBrush);
         }
 
+        // FpsLine/FrameTimeText/FrameTimeHistory are kept current by the separate, much faster
+        // TickFrameAsync loop instead (see below) -- caching the brushes here is enough for it to
+        // color FpsLine correctly without needing its own WMI-backed GPU-vendor lookup.
+        _cachedGpuTitleBrush = gpuTitleBrush;
+        _cachedGpuValueBrush = gpuValueBrush;
         bool frameAvailable = snapshot.FrameMetricsAvailable;
-        if (frameAvailable)
-        {
-            FpsLine = new TitledLine("FPS", gpuTitleBrush, $"{snapshot.Fps:0}  (1% low {snapshot.Fps1PercentLow:0})", gpuValueBrush);
-            FrameTimeText = $"{snapshot.FrameTimeMs:0.0} ms";
-
-            FrameTimeHistory.Add(snapshot.FrameTimeMs);
-            while (FrameTimeHistory.Count > FrameHistoryLength)
-            {
-                FrameTimeHistory.RemoveAt(0);
-            }
-        }
-        else
-        {
-            FpsLine = new TitledLine("FPS", gpuTitleBrush, "ejecuta como administrador", NeutralBrush);
-            FrameTimeText = string.Empty;
-        }
 
         BuildCompactLines(snapshot, frameAvailable, compactCpuLabel, compactGpuLabel, cpuTitleBrush, cpuValueBrush, gpuTitleBrush, gpuValueBrush);
     }

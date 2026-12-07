@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -20,7 +21,21 @@ public partial class OverlayWindow : Window
     private readonly MetricsAggregator _aggregator;
     private readonly HudViewModel _viewModel;
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _frameTimer;
     private IntPtr _hwnd;
+    private double _smoothedGraphMax = 33.0;
+
+    // Real frame deltas arrive irregularly (anything under ~60fps won't have one every single
+    // 33ms redraw) -- plotting FrameTimeHistory directly made the line's scroll speed lurch
+    // depending on how many (0, 1, or more) new frames happened to land in each tick. This
+    // buffer instead gets exactly one sample appended per redraw, always: the newest real frame
+    // time if one arrived since last redraw, otherwise a repeat of the last one -- same idea as
+    // RTSS/Afterburner's own graphs, which scroll at a constant rate tied to the display, not to
+    // the raw data's own (uneven) arrival rate.
+    private const int GraphSampleCapacity = 260;
+    private readonly List<double> _graphSamples = new();
+    private double _lastPlottedFrameTime;
+    private double? _lastSeenHistoryValue;
 
     public OverlayWindow(HudSettings settings)
     {
@@ -39,6 +54,16 @@ public partial class OverlayWindow : Window
         };
         _timer.Tick += async (_, _) => await RefreshDisplay();
         _timer.Start();
+
+        // FPS/frametime/graph get their own much faster timer, reading only the in-memory ETW
+        // present queue (no WMI) -- that's what makes the graph move fluidly, like Afterburner's,
+        // instead of only updating once every 500ms along with every other (WMI-backed) row.
+        _frameTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(33)
+        };
+        _frameTimer.Tick += async (_, _) => await RefreshFrameDisplay();
+        _frameTimer.Start();
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -112,8 +137,6 @@ public partial class OverlayWindow : Window
             _refreshInProgress = false;
         }
 
-        SetTitledText(FpsTextBlock, _viewModel.FpsLine);
-        FrameTimeTextBlock.Text = _viewModel.FrameTimeText;
         SetTitledText(GpuTextBlock, _viewModel.GpuLine);
         if (_viewModel.SecondaryGpuLine is { } secondaryGpuLine)
         {
@@ -134,6 +157,31 @@ public partial class OverlayWindow : Window
         SetCompactText();
 
         RefreshCpuCoreLines();
+    }
+
+    // Guards against two frame-ticks' background reads overlapping, same reasoning as
+    // _refreshInProgress above but for the fast (33ms) timer.
+    private bool _frameRefreshInProgress;
+
+    private async Task RefreshFrameDisplay()
+    {
+        if (_frameRefreshInProgress)
+        {
+            return;
+        }
+
+        _frameRefreshInProgress = true;
+        try
+        {
+            await _viewModel.TickFrameAsync();
+        }
+        finally
+        {
+            _frameRefreshInProgress = false;
+        }
+
+        SetTitledText(FpsTextBlock, _viewModel.FpsLine);
+        FrameTimeTextBlock.Text = _viewModel.FrameTimeText;
         UpdateFrameGraph();
     }
 
@@ -183,8 +231,32 @@ public partial class OverlayWindow : Window
 
     private void UpdateFrameGraph()
     {
+        // Resample the irregular real-frame history onto this call's own fixed cadence: exactly
+        // one sample appended per redraw, always -- the newest real frame time if one arrived
+        // since the last redraw, otherwise a repeat of the last one. This is what makes the line
+        // scroll at a constant, fluid rate (like RTSS/Afterburner) instead of lurching forward by
+        // an uneven amount depending how many real frames happened to land in each 33ms tick.
         var history = _viewModel.FrameTimeHistory;
-        if (history.Count < 2)
+        if (history.Count > 0)
+        {
+            var newest = history[^1];
+            if (_lastSeenHistoryValue is null || newest != _lastSeenHistoryValue.Value)
+            {
+                _lastPlottedFrameTime = newest;
+                _lastSeenHistoryValue = newest;
+            }
+        }
+
+        if (_lastSeenHistoryValue is not null)
+        {
+            _graphSamples.Add(_lastPlottedFrameTime);
+            while (_graphSamples.Count > GraphSampleCapacity)
+            {
+                _graphSamples.RemoveAt(0);
+            }
+        }
+
+        if (_graphSamples.Count < 2)
         {
             FrameGraphLine.Points.Clear();
             return;
@@ -192,13 +264,43 @@ public partial class OverlayWindow : Window
 
         var width = FrameGraphCanvas.Width;
         var height = FrameGraphCanvas.Height;
-        var max = Math.Max(1.0, history.Max());
+
+        // Scale to a multiple of the typical (average) frame time, not the single worst spike in
+        // view: tying the axis to history.Max() meant one brief, modest-in-absolute-terms hitch
+        // (e.g. 4ms baseline spiking to 8ms) redefined the whole chart's height, squashing all the
+        // real, expected baseline variance into a flat-looking line. A real hitch still shows --
+        // Math.Min(.../max, 1.0) below already clips anything over the scale into a flat-topped
+        // peak instead of stretching the axis to fit it, same as RTSS/Afterburner's own graphs.
+        var targetMax = Math.Max(_graphSamples.Average() * 2.0, 8.0);
+        _smoothedGraphMax = targetMax > _smoothedGraphMax
+            ? targetMax
+            : Math.Max(targetMax, _smoothedGraphMax * 0.9);
+        var max = _smoothedGraphMax;
+
+        // A capped/high-FPS game's raw per-frame deltas naturally ping-pong between two close
+        // values (e.g. 4.0ms / 4.3ms) purely from Windows timer-resolution quantization, not any
+        // real variance -- plotted raw, that alternation reads as a constant "wobbling wave" even
+        // on a perfectly steady game. A short trailing moving average cancels that frame-to-frame
+        // alternation while still tracking a genuine multi-frame hitch (which lasts far longer
+        // than this window) almost immediately.
+        const int SmoothingWindow = 6;
+        var smoothed = new double[_graphSamples.Count];
+        double runningSum = 0;
+        for (var i = 0; i < _graphSamples.Count; i++)
+        {
+            runningSum += _graphSamples[i];
+            if (i >= SmoothingWindow)
+            {
+                runningSum -= _graphSamples[i - SmoothingWindow];
+            }
+            smoothed[i] = runningSum / Math.Min(i + 1, SmoothingWindow);
+        }
 
         var points = new PointCollection();
-        for (var i = 0; i < history.Count; i++)
+        for (var i = 0; i < smoothed.Length; i++)
         {
-            var x = width * i / (history.Count - 1);
-            var y = height - height * Math.Min(history[i] / max, 1.0);
+            var x = width * i / (smoothed.Length - 1);
+            var y = height - height * Math.Min(smoothed[i] / max, 1.0);
             points.Add(new System.Windows.Point(x, y));
         }
 

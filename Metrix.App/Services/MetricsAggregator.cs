@@ -18,13 +18,34 @@ public sealed class MetricsAggregator : IDisposable
         _settings = settings;
     }
 
+    // Last values read by ReadFrameOnly -- ReadSnapshot below reports these instead of calling
+    // _frame.ReadFrameStats() itself, since that call drains a cursor (see
+    // FrameMetricsService._lastReadTimestamp): two independent callers each calling it would
+    // split real frames between them unpredictably instead of each seeing the full picture.
+    private double _lastFps;
+    private double _lastFps1PercentLow;
+
+    // Lightweight, standalone path for the FPS/frametime graph: just the in-memory ETW present
+    // queue, no WMI calls -- safe to poll much faster than the full snapshot (see
+    // OverlayWindow's separate, faster frame timer) without adding the WMI-call overhead that
+    // made the whole HUD feel laggy when everything shared one 500ms tick.
+    public (double fps, double fps1PercentLow, double frameTimeMs, double[] recentFrameTimesMs, bool available) ReadFrameOnly()
+    {
+        var (fps, fps1PercentLow, frameTimeMs, recentFrameTimesMs) = _frame.ReadFrameStats();
+        if (recentFrameTimesMs.Length > 0)
+        {
+            _lastFps = fps;
+            _lastFps1PercentLow = fps1PercentLow;
+        }
+        return (fps, fps1PercentLow, frameTimeMs, recentFrameTimesMs, _frame.IsAvailable);
+    }
+
     public MetricsSnapshot ReadSnapshot()
     {
         var (usedMb, totalMb) = _memory.ReadUsage();
         var gpuUsage = _gpu.ReadUsagePercent();
         var (vramUsedMb, vramTotalMb) = _gpu.ReadVram();
         var secondaryGpu = _gpu.ReadSecondaryActiveAdapter(gpuUsage.AdapterName);
-        var (fps, fps1PercentLow, frameTimeMs) = _frame.ReadFrameStats();
         var sensors = _gpu.ReadSensors();
 
         // Gigabyte's own BIOS WMI method works standalone (no third-party app needed) but only
@@ -55,9 +76,8 @@ public sealed class MetricsAggregator : IDisposable
             SecondaryGpu = secondaryGpu,
             RamUsedMb = usedMb,
             RamTotalMb = totalMb,
-            Fps = fps,
-            Fps1PercentLow = fps1PercentLow,
-            FrameTimeMs = frameTimeMs,
+            Fps = _lastFps,
+            Fps1PercentLow = _lastFps1PercentLow,
             FrameMetricsAvailable = _frame.IsAvailable
         };
     }

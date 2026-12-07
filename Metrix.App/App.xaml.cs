@@ -170,60 +170,40 @@ public partial class App : Application
 
         return new NotifyIcon
         {
-            Icon = CreateChartIcon(),
+            Icon = LoadAppIcon(),
             Visible = true,
             Text = "Metrix",
             ContextMenuStrip = menu
         };
     }
 
-    // A small monochrome line-chart glyph, drawn at runtime instead of shipping an .ico asset --
-    // reads clearly at tray size on both light and dark taskbars.
-    private static System.Drawing.Icon CreateChartIcon()
+    // Reuses the same Metrix.App.ico already packed into this exe as a WPF resource (via the
+    // csproj's <Resource Include="Metrix.App.ico">), so the tray icon always matches the
+    // window/taskbar/installer icon exactly. Loads it directly rather than via
+    // Icon.ExtractAssociatedIcon: that API always returns a single fixed-size frame (the large
+    // shell-icon size, ~32x32) and lets Windows re-scale it down for the tray, which blurs/mangles
+    // it -- passing the small-icon size to the Icon(Stream, Size) constructor instead picks the
+    // closest matching frame already baked into the .ico, so it stays crisp at tray size.
+    private static System.Drawing.Icon LoadAppIcon()
     {
-        const int size = 32;
-        using var bitmap = new System.Drawing.Bitmap(size, size);
-        using (var g = System.Drawing.Graphics.FromImage(bitmap))
+        try
         {
-            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            g.Clear(System.Drawing.Color.Transparent);
-
-            using var whitePen = new System.Drawing.Pen(System.Drawing.Color.White, 2.5f)
+            var uri = new Uri("pack://application:,,,/Metrix.App.ico", UriKind.Absolute);
+            var streamInfo = System.Windows.Application.GetResourceStream(uri);
+            if (streamInfo is not null)
             {
-                StartCap = System.Drawing.Drawing2D.LineCap.Round,
-                EndCap = System.Drawing.Drawing2D.LineCap.Round,
-                LineJoin = System.Drawing.Drawing2D.LineJoin.Round
-            };
-            using var blackOutline = new System.Drawing.Pen(System.Drawing.Color.Black, 4.5f)
-            {
-                StartCap = System.Drawing.Drawing2D.LineCap.Round,
-                EndCap = System.Drawing.Drawing2D.LineCap.Round,
-                LineJoin = System.Drawing.Drawing2D.LineJoin.Round
-            };
-
-            System.Drawing.Point[] points =
-            {
-                new(4, 24),
-                new(11, 15),
-                new(16, 20),
-                new(22, 7),
-                new(28, 12)
-            };
-
-            // Black outline first so the white line reads on light taskbars too, then the
-            // white line on top for dark taskbars -- same approach the OS uses for its own
-            // monochrome tray glyphs.
-            g.DrawLines(blackOutline, points);
-            g.DrawLines(whitePen, points);
-
-            foreach (var p in points)
-            {
-                g.FillEllipse(System.Drawing.Brushes.White, p.X - 2, p.Y - 2, 4, 4);
+                using var stream = streamInfo.Stream;
+                var smallSize = System.Windows.Forms.SystemInformation.SmallIconSize;
+                return new System.Drawing.Icon(stream, smallSize);
             }
         }
+        catch
+        {
+            // Fall through to the exe-association fallback below.
+        }
 
-        var handle = bitmap.GetHicon();
-        return System.Drawing.Icon.FromHandle(handle);
+        var exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule!.FileName;
+        return System.Drawing.Icon.ExtractAssociatedIcon(exePath) ?? System.Drawing.SystemIcons.Application;
     }
 
     private static void AddCornerItem(ToolStripMenuItem parent, OverlayWindow overlay, Models.Corner corner, string label)
