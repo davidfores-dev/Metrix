@@ -127,6 +127,15 @@ public sealed class HudSettings
     public bool ShowFan { get; set; } = true;
     public bool CompactShowFan { get; set; } = true;
 
+    // Master on/off for the whole GPU2 block (name+usage, temp, VRAM, fan, eGPU bandwidth) --
+    // separate from the per-row toggles above, which only apply once this is on.
+    public bool ShowSecondaryGpu { get; set; } = true;
+    public bool CompactShowSecondaryGpu { get; set; } = true;
+
+    // Real-time Thunderbolt/PCIe throughput row for the second GPU (see
+    // NvidiaEgpuBandwidthMonitor) -- NVIDIA-only, shows "N/D" otherwise.
+    public bool ShowEgpuBandwidth { get; set; } = true;
+
     private static string FilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "Metrix", "settings.json");

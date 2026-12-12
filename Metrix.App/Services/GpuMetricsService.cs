@@ -52,6 +52,7 @@ public sealed class GpuMetricsService : IDisposable
     private readonly double _totalVramMb;
     private readonly IGpuSensorProvider? _sensorProvider;
     private readonly IReadOnlyDictionary<long, DxgiAdapterEnumerator.Adapter> _adaptersByLuid;
+    private readonly NvidiaEgpuBandwidthMonitor _egpuBandwidthMonitor = new();
 
     // Read once: which vendor's card is installed never changes while the app is running --
     // used only to pick the HUD's per-vendor title color (see HudViewModel).
@@ -118,20 +119,38 @@ public sealed class GpuMetricsService : IDisposable
         return resolved;
     }
 
-    // Best-effort name + VRAM-total lookup, one entry per *real* GPU (Win32_VideoController's
-    // PNPDeviceID starts with "PCI\" only for adapters actually sitting on the PCI bus) -- used
-    // only to fix up a DXGI entry that reported GenericDxgiName, see ResolveAdapters above.
+    // Best-effort name + VRAM-total lookup, one entry per *real, currently-present* GPU
+    // (Win32_VideoController's PNPDeviceID starts with "PCI\" only for adapters actually sitting
+    // on the PCI bus) -- used only to fix up a DXGI entry that reported GenericDxgiName, see
+    // ResolveAdapters above.
+    //
+    // Confirmed on a machine with 3 driver entries for GPUs that have ever been connected
+    // through an eGPU dock (two different physical GTX 1060 cards over time, plus the current
+    // RTX 2060) but only 2 physically present right now: Win32_VideoController still listed all
+    // 3, including the disconnected one, with ConfigManagerErrorCode 45 ("This device is not
+    // connected" -- Windows' own phantom/ghost-device code). Without filtering that out, the
+    // stale entry could win the "exactly one unclaimed candidate" match in ResolveAdapters
+    // instead of the real second card, showing the wrong name entirely (e.g. the old desktop
+    // 1060's name instead of the eGPU's).
     private static List<(string Name, double TotalVramMb)> ReadRealAdaptersFromWmi()
     {
         var result = new List<(string, double)>();
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID, AdapterRAM FROM Win32_VideoController");
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name, PNPDeviceID, AdapterRAM, ConfigManagerErrorCode FROM Win32_VideoController");
             foreach (ManagementObject obj in searcher.Get())
             {
                 var pnpDeviceId = obj["PNPDeviceID"] as string ?? string.Empty;
                 if (!pnpDeviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase))
                 {
+                    continue;
+                }
+
+                if (obj["ConfigManagerErrorCode"] is uint errorCode && errorCode != 0)
+                {
+                    // Not currently present/working (45 = phantom/disconnected device, but any
+                    // nonzero code means this isn't a real candidate for "the other active GPU").
                     continue;
                 }
 
@@ -207,6 +226,12 @@ public sealed class GpuMetricsService : IDisposable
 
     public GpuSensorReading ReadSensors() =>
         _sensorProvider?.Read() ?? new GpuSensorReading(null, null);
+
+    // Only meaningful for an NVIDIA second GPU (nvidia-smi is NVIDIA-only) -- null for anything
+    // else (single-GPU systems, AMD/Intel secondary cards, or if nvidia-smi isn't on PATH at
+    // all), which the HUD shows as an honest "N/D" rather than a guessed number.
+    public NvidiaEgpuBandwidthMonitor.EgpuBandwidthReading? ReadEgpuBandwidth(GpuAdapterReading? secondary) =>
+        secondary is { Vendor: GpuVendor.Nvidia } adapter ? _egpuBandwidthMonitor.Read(adapter.Name) : null;
 
     public void Dispose() => _sensorProvider?.Dispose();
 

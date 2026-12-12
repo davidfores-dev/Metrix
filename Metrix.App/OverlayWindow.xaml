@@ -48,6 +48,7 @@
                     <TextBlock x:Name="SecondaryGpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="SecondaryGpuVramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="SecondaryGpuFanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="SecondaryGpuBandwidthTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
                     <!-- Bloque CPU: todo lo del procesador (y la RAM, que es suya) junto -->
                     <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" MouseLeftButtonDown="OnNameTextMouseDown" Effect="{StaticResource TextOutline}"/>

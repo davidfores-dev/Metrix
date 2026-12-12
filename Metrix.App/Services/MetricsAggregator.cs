@@ -75,6 +75,7 @@ public sealed class MetricsAggregator : IDisposable
             GpuTemperatureCelsius = sensors.TemperatureCelsius,
             GpuFanRpm = sensors.FanRpm,
             SecondaryGpu = secondaryGpu,
+            SecondaryGpuBandwidth = _gpu.ReadEgpuBandwidth(secondaryGpu),
             RamUsedMb = usedMb,
             RamTotalMb = totalMb,
             Fps = _lastFps,

@@ -171,6 +171,16 @@ public partial class OverlayWindow : Window
             {
                 SecondaryGpuFanTextBlock.Visibility = Visibility.Collapsed;
             }
+
+            if (_viewModel.SecondaryGpuBandwidthLine is { } secondaryBandwidthLine)
+            {
+                SetTitledText(SecondaryGpuBandwidthTextBlock, secondaryBandwidthLine);
+                SecondaryGpuBandwidthTextBlock.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SecondaryGpuBandwidthTextBlock.Visibility = Visibility.Collapsed;
+            }
         }
         else
         {
@@ -178,6 +188,7 @@ public partial class OverlayWindow : Window
             SecondaryGpuTempTextBlock.Visibility = Visibility.Collapsed;
             SecondaryGpuVramTextBlock.Visibility = Visibility.Collapsed;
             SecondaryGpuFanTextBlock.Visibility = Visibility.Collapsed;
+            SecondaryGpuBandwidthTextBlock.Visibility = Visibility.Collapsed;
         }
         SetTitledText(CpuTextBlock, _viewModel.CpuLine);
         SetTitledText(TempTextBlock, _viewModel.GpuTempLine);

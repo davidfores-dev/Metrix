@@ -211,6 +211,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
     private TitledLine? _secondaryFanLine;
     public TitledLine? SecondaryFanLine { get => _secondaryFanLine; private set => SetField(ref _secondaryFanLine, value); }
 
+    // Real-time Thunderbolt/PCIe throughput for the second GPU -- see
+    // GpuMetricsService.ReadEgpuBandwidth / NvidiaEgpuBandwidthMonitor. Null unless the second
+    // GPU is NVIDIA and nvidia-smi is available.
+    private TitledLine? _secondaryGpuBandwidthLine;
+    public TitledLine? SecondaryGpuBandwidthLine { get => _secondaryGpuBandwidthLine; private set => SetField(ref _secondaryGpuBandwidthLine, value); }
+
     // One line per physical core (never per logical thread), top to bottom, like Afterburner's
     // OSD -- populated only when the user enables the per-core breakdown.
     public ObservableCollection<TitledLine> CpuCoreLines { get; } = new();
@@ -335,10 +341,16 @@ public sealed class HudViewModel : INotifyPropertyChanged
         var effectiveCpuName = !string.IsNullOrWhiteSpace(_settings.CpuNameOverride)
             ? _settings.CpuNameOverride
             : snapshot.CpuName;
-        // Only substitute the override when it was captured for this exact adapter (or under
-        // the old single-GPU behavior, before GpuNameOverrideFor existed at all) -- otherwise
-        // the OTHER real GPU being active would still show the first card's nickname.
-        var gpuOverrideApplies = _settings.GpuNameOverrideFor is null ||
+        // Only substitute the override when it was captured for this exact adapter -- otherwise
+        // the OTHER real GPU being active would still show the first card's nickname. The
+        // null-means-apply-unconditionally legacy behavior (an override set before
+        // GpuNameOverrideFor existed) is only safe on a genuinely single-GPU system: with a
+        // second real GPU present, "primary" can be either card from tick to tick, so a
+        // legacy/unscoped override would keep showing on the wrong one half the time. Falling
+        // back to the real detected name there until the user re-sets the nickname (which
+        // re-captures GpuNameOverrideFor) is a correct name instead of a misleading one.
+        var isMultiGpuSystem = snapshot.SecondaryGpu is not null;
+        var gpuOverrideApplies = (_settings.GpuNameOverrideFor is null && !isMultiGpuSystem) ||
             string.Equals(_settings.GpuNameOverrideFor, snapshot.GpuActiveAdapterName, StringComparison.Ordinal);
         var effectiveGpuName = !string.IsNullOrWhiteSpace(_settings.GpuNameOverride) && gpuOverrideApplies
             ? _settings.GpuNameOverride
@@ -362,7 +374,9 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
         CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush);
         GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush);
-        SecondaryGpuLine = _settings.ShowGpuUsage ? BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.ShowGpuName) : null;
+        SecondaryGpuLine = _settings.ShowGpuUsage && _settings.ShowSecondaryGpu
+            ? BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.ShowGpuName)
+            : null;
 
         if (SecondaryGpuLine is not null && snapshot.SecondaryGpu is { } secondaryGpu)
         {
@@ -382,14 +396,23 @@ public sealed class HudViewModel : INotifyPropertyChanged
             // GpuMetricsService/NvidiaNvApiSensorProvider) -- showing a number would misattribute
             // the one sensor reading we do have to the wrong card, exactly what this project
             // avoids elsewhere. Honest "N/D" until a real per-adapter sensor route exists.
-            SecondaryGpuTempLine = new TitledLine($"GPU temp2{secondaryLabel}", secondaryTitleBrush, "N/D", NeutralBrush);
-            SecondaryFanLine = new TitledLine("GPU fan2", secondaryTitleBrush, "N/D", NeutralBrush);
+            SecondaryGpuTempLine = new TitledLine($"GPU temp2{secondaryLabel}", secondaryTitleBrush, "N/D", secondaryValueBrush);
+            SecondaryFanLine = new TitledLine("GPU fan2", secondaryTitleBrush, "N/D", secondaryValueBrush);
+
+            SecondaryGpuBandwidthLine = _settings.ShowEgpuBandwidth && snapshot.SecondaryGpuBandwidth is { } bw
+                ? new TitledLine(
+                    "eGPU bus",
+                    secondaryTitleBrush,
+                    $"{Math.Max(bw.RxMbps, bw.TxMbps):0}/{bw.CeilingMbps:0} MB/s  (x{bw.PcieWidth} Gen{bw.PcieGen})",
+                    secondaryValueBrush)
+                : null;
         }
         else
         {
             SecondaryVramLine = null;
             SecondaryGpuTempLine = null;
             SecondaryFanLine = null;
+            SecondaryGpuBandwidthLine = null;
         }
 
         // The real, usable total is always a little under the marketed capacity (reserved
@@ -494,7 +517,8 @@ public sealed class HudViewModel : INotifyPropertyChanged
         {
             CompactLines.Add(new TitledLine($"GPU{compactGpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush));
 
-            if (BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.CompactShowGpuName) is { } secondaryLine)
+            if (_settings.CompactShowSecondaryGpu &&
+                BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.CompactShowGpuName) is { } secondaryLine)
             {
                 CompactLines.Add(secondaryLine);
             }

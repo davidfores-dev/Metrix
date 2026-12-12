@@ -149,6 +149,26 @@
         </Grid>
         <CheckBox x:Name="VramAsFreeCheck" Content="  - VRAM libre" Foreground="#C0C0C0" Margin="0,0,0,12"/>
 
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="GPU 2 (segunda tarjeta)" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowSecondaryGpuCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowSecondaryGpuCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="  - ancho de banda eGPU" Foreground="#C0C0C0" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowEgpuBandwidthCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+        </Grid>
+
         <TextBlock Text="CPU" Foreground="White" FontWeight="Bold" Margin="0,2,0,6"/>
 
         <Grid Margin="0,0,0,4">

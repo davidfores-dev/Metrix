@@ -66,6 +66,9 @@ public partial class SettingsWindow : Window
         ShowVramCheck.IsChecked = settings.ShowVram;
         CompactShowVramCheck.IsChecked = settings.CompactShowVram;
         VramAsFreeCheck.IsChecked = settings.ShowVramAsFree;
+        ShowSecondaryGpuCheck.IsChecked = settings.ShowSecondaryGpu;
+        CompactShowSecondaryGpuCheck.IsChecked = settings.CompactShowSecondaryGpu;
+        ShowEgpuBandwidthCheck.IsChecked = settings.ShowEgpuBandwidth;
 
         ShowCpuUsageCheck.IsChecked = settings.ShowCpuUsage;
         CompactShowCpuUsageCheck.IsChecked = settings.CompactShowCpuUsage;
@@ -261,6 +264,9 @@ public partial class SettingsWindow : Window
         _settings.CompactShowFan = CompactShowFanCheck.IsChecked == true;
         _settings.ShowVram = ShowVramCheck.IsChecked == true;
         _settings.CompactShowVram = CompactShowVramCheck.IsChecked == true;
+        _settings.ShowSecondaryGpu = ShowSecondaryGpuCheck.IsChecked == true;
+        _settings.CompactShowSecondaryGpu = CompactShowSecondaryGpuCheck.IsChecked == true;
+        _settings.ShowEgpuBandwidth = ShowEgpuBandwidthCheck.IsChecked == true;
         _settings.ShowVramAsFree = VramAsFreeCheck.IsChecked == true;
 
         _settings.ShowCpuUsage = ShowCpuUsageCheck.IsChecked == true;

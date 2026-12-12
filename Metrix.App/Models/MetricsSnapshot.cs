@@ -1,5 +1,6 @@
 using Metrix.App.Services;
 using Metrix.App.Services.Gpu;
+using static Metrix.App.Services.Gpu.NvidiaEgpuBandwidthMonitor;
 
 namespace Metrix.App.Models;
 
@@ -24,6 +25,11 @@ public sealed class MetricsSnapshot
     // iGPU running Lossless Scaling's frame generation while the dGPU above renders the game)
     // -- see GpuMetricsService.ReadSecondaryActiveAdapter. Null the vast majority of the time.
     public GpuAdapterReading? SecondaryGpu { get; set; }
+
+    // Real-time Thunderbolt/PCIe throughput for SecondaryGpu -- see
+    // GpuMetricsService.ReadEgpuBandwidth. Null when the secondary GPU isn't NVIDIA, or
+    // nvidia-smi isn't available.
+    public EgpuBandwidthReading? SecondaryGpuBandwidth { get; set; }
 
     public double RamUsedMb { get; set; }
     public double RamTotalMb { get; set; }
