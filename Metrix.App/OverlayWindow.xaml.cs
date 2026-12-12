@@ -194,13 +194,13 @@ public partial class OverlayWindow : Window
         SetTitledText(TempTextBlock, _viewModel.GpuTempLine);
         SetTitledText(CpuTempTextBlock, _viewModel.CpuTempLine);
         SetTitledText(CpuFreqTextBlock, _viewModel.CpuFreqLine);
-        SetTitledText(CpuTopologyTextBlock, _viewModel.CpuTopologyLine);
         SetTitledText(RamTextBlock, _viewModel.RamLine);
         SetTitledText(VramTextBlock, _viewModel.VramLine);
         SetTitledText(FanTextBlock, _viewModel.FanLine);
         SetCompactText();
 
         RefreshCpuCoreLines();
+        RefreshCpuThreadLines();
     }
 
     // Guards against two frame-ticks' background reads overlapping, same reasoning as
@@ -303,6 +303,27 @@ public partial class OverlayWindow : Window
             };
             SetTitledText(block, line);
             CpuCoresDetailPanel.Children.Add(block);
+        }
+    }
+
+    private void RefreshCpuThreadLines()
+    {
+        CpuThreadsDetailPanel.Children.Clear();
+        if (!_settings.ShowCpuThreadsDetail)
+        {
+            return;
+        }
+
+        foreach (var line in _viewModel.CpuThreadLines)
+        {
+            var block = new TextBlock
+            {
+                FontFamily = CpuFreqTextBlock.FontFamily,
+                FontSize = 12,
+                Effect = (System.Windows.Media.Effects.Effect)FindResource("TextOutline")
+            };
+            SetTitledText(block, line);
+            CpuThreadsDetailPanel.Children.Add(block);
         }
     }
 
@@ -641,8 +662,8 @@ public partial class OverlayWindow : Window
         TempTextBlock.Visibility = ToVisibility(_settings.ShowTemp);
         CpuTempTextBlock.Visibility = ToVisibility(_settings.ShowCpuTemp);
         CpuFreqTextBlock.Visibility = ToVisibility(_settings.ShowCpuFrequency);
-        CpuTopologyTextBlock.Visibility = ToVisibility(_settings.ShowCpuTopology);
         CpuCoresDetailPanel.Visibility = ToVisibility(_settings.ShowCpuFrequency && _settings.ShowCpuCoresDetail);
+        CpuThreadsDetailPanel.Visibility = ToVisibility(_settings.ShowCpuThreadsDetail);
         RamTextBlock.Visibility = ToVisibility(_settings.ShowRam);
         VramTextBlock.Visibility = ToVisibility(_settings.ShowVram);
         FanTextBlock.Visibility = ToVisibility(_settings.ShowFan);

@@ -183,10 +183,6 @@ public sealed class HudViewModel : INotifyPropertyChanged
     private TitledLine _cpuFreqLine = new("CPU clock", NeutralBrush, "N/D", NeutralBrush);
     public TitledLine CpuFreqLine { get => _cpuFreqLine; private set => SetField(ref _cpuFreqLine, value); }
 
-    // "4 núcleos / 8 hilos" -- see HudSettings.ShowCpuTopology.
-    private TitledLine _cpuTopologyLine = new("CPU", NeutralBrush, "N/D", NeutralBrush);
-    public TitledLine CpuTopologyLine { get => _cpuTopologyLine; private set => SetField(ref _cpuTopologyLine, value); }
-
     private TitledLine _ramLine = new("RAM", NeutralBrush, "--", GoodBrush);
     public TitledLine RamLine { get => _ramLine; private set => SetField(ref _ramLine, value); }
 
@@ -224,6 +220,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // One line per physical core (never per logical thread), top to bottom, like Afterburner's
     // OSD -- populated only when the user enables the per-core breakdown.
     public ObservableCollection<TitledLine> CpuCoreLines { get; } = new();
+
+    // One line per logical THREAD, every SMT sibling shown separately (e.g. 8 rows on a 4-core/
+    // 8-thread CPU) -- labeled "Hilo N", deliberately distinct from CpuCoreLines' "Core N" so the
+    // two are never confused, unlike Afterburner's own per-thread view (which labels every
+    // logical thread "Core #N", physical or not).
+    public ObservableCollection<TitledLine> CpuThreadLines { get; } = new();
 
     // One segment per enabled compact-mode item, in the same Title+Value brand-colored shape as
     // every Advanced-mode row -- OverlayWindow strings them together with separator Runs so the
@@ -486,13 +488,20 @@ public sealed class HudViewModel : INotifyPropertyChanged
             CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, "N/D", cpuValueBrush);
         }
 
-        CpuTopologyLine = snapshot.CpuPhysicalCoreCount > 0
-            ? new TitledLine(
-                $"CPU núcleos{cpuLabel}",
-                cpuTitleBrush,
-                $"{snapshot.CpuPhysicalCoreCount} núcleos / {snapshot.CpuLogicalThreadCount} hilos",
-                cpuValueBrush)
-            : new TitledLine($"CPU núcleos{cpuLabel}", cpuTitleBrush, "N/D", cpuValueBrush);
+        CpuThreadLines.Clear();
+        if (_settings.ShowCpuThreadsDetail)
+        {
+            for (var i = 0; i < snapshot.CpuThreadFrequenciesMhz.Length; i++)
+            {
+                var mhz = snapshot.CpuThreadFrequenciesMhz[i];
+                var usage = _settings.ShowCpuThreadUsage && i < snapshot.CpuThreadUsagePercent.Length
+                    ? (double?)snapshot.CpuThreadUsagePercent[i]
+                    : null;
+
+                var value = usage.HasValue ? $"{mhz:0} MHz  {usage:0}%" : $"{mhz:0} MHz";
+                CpuThreadLines.Add(new TitledLine($"Hilo {i}", cpuTitleBrush, value, cpuValueBrush));
+            }
+        }
 
         // FpsLine/FrameTimeText/FrameTimeHistory are kept current by the separate, much faster
         // TickFrameAsync loop instead (see below) -- caching the brushes here is enough for it to
@@ -541,12 +550,6 @@ public sealed class HudViewModel : INotifyPropertyChanged
             CompactLines.Add(new TitledLine($"CPU{compactCpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush));
         }
 
-        if (_settings.CompactShowCpuTopology && snapshot.CpuPhysicalCoreCount > 0)
-        {
-            var value = $"{snapshot.CpuPhysicalCoreCount}n/{snapshot.CpuLogicalThreadCount}h";
-            CompactLines.Add(new TitledLine("CPU núcleos", cpuTitleBrush, value, cpuValueBrush));
-        }
-
         if (_settings.CompactShowTemp && snapshot.GpuTemperatureCelsius.HasValue)
         {
             var value = $"{snapshot.GpuTemperatureCelsius:0}°C";
@@ -567,6 +570,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
             {
                 var perCore = string.Join("/", snapshot.CpuCoreFrequenciesMhz.Select(mhz => $"{mhz:0}"));
                 CompactLines.Add(new TitledLine("Cores", cpuTitleBrush, $"{perCore}MHz", cpuValueBrush));
+            }
+
+            if (_settings.CompactShowCpuThreadsDetail && snapshot.CpuThreadFrequenciesMhz.Length > 0)
+            {
+                var perThread = string.Join("/", snapshot.CpuThreadFrequenciesMhz.Select(mhz => $"{mhz:0}"));
+                CompactLines.Add(new TitledLine("Hilos", cpuTitleBrush, $"{perThread}MHz", cpuValueBrush));
             }
         }
 

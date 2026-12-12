@@ -54,8 +54,8 @@
                     <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" MouseLeftButtonDown="OnNameTextMouseDown" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="CpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="CpuFreqTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
-                    <TextBlock x:Name="CpuTopologyTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <StackPanel x:Name="CpuCoresDetailPanel" Margin="0,1,0,0"/>
+                    <StackPanel x:Name="CpuThreadsDetailPanel" Margin="0,1,0,0"/>
                     <TextBlock x:Name="RamTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                 </StackPanel>
             </Grid>

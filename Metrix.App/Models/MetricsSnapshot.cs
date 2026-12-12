@@ -12,8 +12,8 @@ public sealed class MetricsSnapshot
     public double? CpuTemperatureCelsius { get; set; }
     public double[] CpuCoreFrequenciesMhz { get; set; } = Array.Empty<double>();
     public double[] CpuCoreUsagePercent { get; set; } = Array.Empty<double>();
-    public int CpuPhysicalCoreCount { get; set; }
-    public int CpuLogicalThreadCount { get; set; }
+    public double[] CpuThreadFrequenciesMhz { get; set; } = Array.Empty<double>();
+    public double[] CpuThreadUsagePercent { get; set; } = Array.Empty<double>();
 
     public double GpuUsagePercent { get; set; }
     public string? GpuActiveAdapterName { get; set; }

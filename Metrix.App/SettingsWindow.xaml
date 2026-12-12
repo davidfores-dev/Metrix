@@ -218,21 +218,22 @@
                 <ColumnDefinition Width="46"/>
                 <ColumnDefinition Width="46"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="Nucleos / hilos" Foreground="White" VerticalAlignment="Center"/>
-            <CheckBox x:Name="ShowCpuTopologyCheck" Grid.Column="1" HorizontalAlignment="Center"/>
-            <CheckBox x:Name="CompactShowCpuTopologyCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+            <TextBlock Grid.Column="0" Text="  - Detalle por nucleo" Foreground="#C0C0C0" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuCoresDetailCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuCoresDetailCheck" Grid.Column="2" HorizontalAlignment="Center"/>
         </Grid>
+        <CheckBox x:Name="ShowCpuCoreUsageCheck" Content="    - % de uso por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
         <Grid Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="46"/>
                 <ColumnDefinition Width="46"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="  - Detalle por nucleo" Foreground="#C0C0C0" VerticalAlignment="Center"/>
-            <CheckBox x:Name="ShowCpuCoresDetailCheck" Grid.Column="1" HorizontalAlignment="Center"/>
-            <CheckBox x:Name="CompactShowCpuCoresDetailCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+            <TextBlock Grid.Column="0" Text="  - Detalle por hilo (threads)" Foreground="#C0C0C0" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowCpuThreadsDetailCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowCpuThreadsDetailCheck" Grid.Column="2" HorizontalAlignment="Center"/>
         </Grid>
-        <CheckBox x:Name="ShowCpuCoreUsageCheck" Content="    - % de uso por nucleo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
+        <CheckBox x:Name="ShowCpuThreadUsageCheck" Content="    - % de uso por hilo" Foreground="#C0C0C0" Margin="0,0,0,4"/>
         <Grid Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>

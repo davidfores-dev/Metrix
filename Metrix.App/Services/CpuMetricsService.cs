@@ -205,6 +205,73 @@ public sealed class CpuMetricsService : IDisposable
         }
     }
 
+    /// <summary>
+    /// One live MHz value per logical thread (sized to LogicalThreadCount, e.g. 8 on an
+    /// 8-thread CPU) -- unlike ReadPerCoreFrequencyMhz, does NOT collapse SMT siblings into one
+    /// value per physical core.
+    /// </summary>
+    public double[] ReadPerThreadFrequencyMhz()
+    {
+        if (LogicalThreadCount == 0 || _baseClockMhz <= 0)
+        {
+            return Array.Empty<double>();
+        }
+
+        try
+        {
+            var perThreadPercent = ReadPerThreadPerformancePercent();
+            if (perThreadPercent.Count == 0)
+            {
+                return Array.Empty<double>();
+            }
+
+            var result = new double[LogicalThreadCount];
+            for (var i = 0; i < LogicalThreadCount; i++)
+            {
+                result[i] = perThreadPercent.TryGetValue(i, out var percent) ? _baseClockMhz * percent / 100.0 : 0;
+            }
+
+            return result;
+        }
+        catch
+        {
+            return Array.Empty<double>();
+        }
+    }
+
+    /// <summary>
+    /// One live usage % per logical thread (same sizing as ReadPerThreadFrequencyMhz) -- unlike
+    /// ReadPerCoreUsagePercent, does NOT collapse SMT siblings into one value per physical core.
+    /// </summary>
+    public double[] ReadPerThreadUsagePercentArray()
+    {
+        if (LogicalThreadCount == 0)
+        {
+            return Array.Empty<double>();
+        }
+
+        try
+        {
+            var perThread = ReadPerThreadUsagePercent();
+            if (perThread.Count == 0)
+            {
+                return Array.Empty<double>();
+            }
+
+            var result = new double[LogicalThreadCount];
+            for (var i = 0; i < LogicalThreadCount; i++)
+            {
+                result[i] = perThread.TryGetValue(i, out var v) ? v : 0;
+            }
+
+            return result;
+        }
+        catch
+        {
+            return Array.Empty<double>();
+        }
+    }
+
     private static Dictionary<int, double> ReadPerThreadUsagePercent()
     {
         var result = new Dictionary<int, double>();

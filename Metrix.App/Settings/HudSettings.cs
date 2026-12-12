@@ -116,11 +116,16 @@ public sealed class HudSettings
     // ever lists each core's clock, never its usage, to keep the single line from running away.
     public bool ShowCpuCoreUsage { get; set; } = false;
 
-    // "4 núcleos / 8 hilos" -- static for the whole session (topology doesn't change at
-    // runtime), shown as its own row rather than folded into CpuFreqLine/CpuCoresDetailPanel so
-    // it stays visible even with the per-core breakdown turned off.
-    public bool ShowCpuTopology { get; set; } = false;
-    public bool CompactShowCpuTopology { get; set; } = false;
+    // Same idea as ShowCpuCoresDetail/ShowCpuCoreUsage above (one row per clock+usage reading,
+    // Afterburner-style) but per logical THREAD instead of per physical core -- so an SMT
+    // sibling pair shows as two separate rows ("Hilo N", deliberately not "Core N") instead of
+    // being collapsed into their core's best reading.
+    public bool ShowCpuThreadsDetail { get; set; } = false;
+    public bool CompactShowCpuThreadsDetail { get; set; } = false;
+
+    // Only takes effect alongside ShowCpuThreadsDetail -- appends each thread's live usage %
+    // next to its clock speed instead of showing clock alone.
+    public bool ShowCpuThreadUsage { get; set; } = false;
     public bool ShowRam { get; set; } = true;
     public bool CompactShowRam { get; set; } = true;
 

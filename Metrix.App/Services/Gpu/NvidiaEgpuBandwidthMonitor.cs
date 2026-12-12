@@ -25,9 +25,12 @@ namespace Metrix.App.Services.Gpu;
 /// this returns null rather than guessing which one it is.
 ///
 /// Two separate nvidia-smi invocations are needed (one query for the static-ish gen/width, one
-/// "dmon" sample for live rx/tx) -- a single dmon sample takes ~1.1s on its own, so this is
-/// throttled to a slow background cadence and cached in between rather than run on every 500ms
-/// tick.
+/// "dmon" sample for live rx/tx) -- a single dmon sample alone takes ~1.1s. Running that inline
+/// on the main metrics tick (even throttled) delayed that tick's completion by over a second
+/// whenever it fired, which in turn delayed OverlayWindow's "keep the HUD topmost over the game"
+/// SetWindowPos call enough for the game to win the window-order race and cover the HUD.
+/// Refreshing on its own free-running background loop instead means Read() always returns
+/// instantly from the last cached sample, completely decoupled from the main tick's timing.
 /// </summary>
 public sealed class NvidiaEgpuBandwidthMonitor
 {
@@ -45,44 +48,55 @@ public sealed class NvidiaEgpuBandwidthMonitor
 
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromSeconds(2);
 
-    private DateTime _lastRefresh = DateTime.MinValue;
+    private readonly object _lock = new();
     private EgpuBandwidthReading? _lastReading;
-    private bool? _nvidiaSmiAvailable;
+    private bool _loopStarted;
 
     public readonly record struct EgpuBandwidthReading(
         double RxMbps, double TxMbps, double CeilingMbps, int PcieGen, int PcieWidth);
 
     // The adapterName parameter is unused -- the eGPU is identified by link width (see class
     // remarks), not by whatever Metrix's own primary/secondary usage ranking currently calls
-    // "the second GPU" -- but kept so callers don't need to special-case this provider.
+    // "the second GPU" -- but kept so callers don't need to special-case this provider. Always
+    // returns instantly: the real nvidia-smi work happens on its own background loop (started on
+    // first call), never inline on the caller's thread.
     public EgpuBandwidthReading? Read(string? adapterName = null)
     {
-        if (_nvidiaSmiAvailable == false)
+        lock (_lock)
         {
-            return null;
-        }
+            if (!_loopStarted)
+            {
+                _loopStarted = true;
+                _ = Task.Run(RunLoopAsync);
+            }
 
-        if (DateTime.UtcNow - _lastRefresh < RefreshInterval)
-        {
             return _lastReading;
         }
+    }
 
-        _lastRefresh = DateTime.UtcNow;
-        try
+    private async Task RunLoopAsync()
+    {
+        while (true)
         {
-            var reading = ReadNow();
-            _nvidiaSmiAvailable = true;
-            _lastReading = reading;
-            return reading;
-        }
-        catch
-        {
-            // Covers both "nvidia-smi.exe isn't on PATH at all" (not an NVIDIA system, or a
-            // driver install that doesn't ship it) and any transient failure -- either way,
-            // honest "unavailable" beats a guessed number.
-            _nvidiaSmiAvailable = false;
-            _lastReading = null;
-            return null;
+            EgpuBandwidthReading? reading;
+            try
+            {
+                reading = ReadNow();
+            }
+            catch
+            {
+                // Covers both "nvidia-smi.exe isn't on PATH at all" (not an NVIDIA system, or a
+                // driver install that doesn't ship it) and any transient failure -- either way,
+                // honest "unavailable" beats a guessed number.
+                reading = null;
+            }
+
+            lock (_lock)
+            {
+                _lastReading = reading;
+            }
+
+            await Task.Delay(RefreshInterval).ConfigureAwait(false);
         }
     }
 
