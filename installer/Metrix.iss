@@ -6,7 +6,7 @@
 ;   runtime on its own for FPS/ETW, which is unrelated to where it's installed.
 ; - Creates a desktop shortcut by default, even under a silent install.
 #define MyAppName "Metrix"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppExeName "Metrix.App.exe"
 #define MyAppPublisher "davidfores-dev"
 #define MyAppURL "https://github.com/davidfores-dev/Metrix"
