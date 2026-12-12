@@ -4,15 +4,25 @@ using System.Globalization;
 namespace Metrix.App.Services.Gpu;
 
 /// <summary>
-/// Real-time PCIe throughput for a specific NVIDIA GPU, read from "nvidia-smi" -- the
-/// command-line tool that ships with every NVIDIA driver install, no extra download. For a
-/// Thunderbolt eGPU this *is* the real Thunderbolt bandwidth: the eGPU's only path to the CPU is
-/// the PCIe tunnel Thunderbolt carries, so the card's live PCIe rx/tx throughput is exactly what's
-/// flowing through the cable right now, and its currently negotiated link generation/width is the
-/// cable+dock's actual, present, possibly-degraded capacity -- not a spec-sheet number. If the
-/// dock or cable were only running at half speed, "pcie.link.width.current"/"...gen.current"
-/// would show that directly (PCIe link training reports the real negotiated state, not a cached
-/// ideal), which is exactly the "is it capped / working as it should" question this answers.
+/// Real-time PCIe throughput for the Thunderbolt eGPU specifically, read from "nvidia-smi" --
+/// the command-line tool that ships with every NVIDIA driver install, no extra download. The
+/// eGPU's only path to the CPU is the PCIe tunnel Thunderbolt carries, so the card's live PCIe
+/// rx/tx throughput is exactly what's flowing through the cable right now, and its currently
+/// negotiated link generation/width is the cable+dock's actual, present, possibly-degraded
+/// capacity -- not a spec-sheet number.
+///
+/// Which of the (two or more) NVIDIA adapters nvidia-smi lists *is* the eGPU is found by its PCIe
+/// link width, not by name or by "whichever Metrix currently considers the busier/secondary GPU"
+/// -- that ranking flips tick to tick with whichever card is doing more work, which made this
+/// occasionally read the internal GPU's own link info instead (seen live: "x16 Gen1" -- the
+/// internal card's native slot at idle -- alternating with the eGPU's real "x4 Gen3"). A
+/// Thunderbolt-tunneled PCIe link is physically limited to 4 lanes by the Thunderbolt controller
+/// itself, independent of power state, while a card in its native slot trains to its full lane
+/// count (confirmed on this hardware: the internal GPU reported width 16 even while idle, only
+/// its *generation* dropped for power saving) -- so the adapter with the narrowest current width
+/// among the installed NVIDIA cards is reliably the eGPU. If every installed NVIDIA adapter
+/// reports the same width (no eGPU installed, or a topology this heuristic can't tell apart),
+/// this returns null rather than guessing which one it is.
 ///
 /// Two separate nvidia-smi invocations are needed (one query for the static-ish gen/width, one
 /// "dmon" sample for live rx/tx) -- a single dmon sample takes ~1.1s on its own, so this is
@@ -42,7 +52,10 @@ public sealed class NvidiaEgpuBandwidthMonitor
     public readonly record struct EgpuBandwidthReading(
         double RxMbps, double TxMbps, double CeilingMbps, int PcieGen, int PcieWidth);
 
-    public EgpuBandwidthReading? Read(string adapterName)
+    // The adapterName parameter is unused -- the eGPU is identified by link width (see class
+    // remarks), not by whatever Metrix's own primary/secondary usage ranking currently calls
+    // "the second GPU" -- but kept so callers don't need to special-case this provider.
+    public EgpuBandwidthReading? Read(string? adapterName = null)
     {
         if (_nvidiaSmiAvailable == false)
         {
@@ -57,7 +70,7 @@ public sealed class NvidiaEgpuBandwidthMonitor
         _lastRefresh = DateTime.UtcNow;
         try
         {
-            var reading = ReadNow(adapterName);
+            var reading = ReadNow();
             _nvidiaSmiAvailable = true;
             _lastReading = reading;
             return reading;
@@ -73,37 +86,38 @@ public sealed class NvidiaEgpuBandwidthMonitor
         }
     }
 
-    private static EgpuBandwidthReading? ReadNow(string adapterName)
+    private static EgpuBandwidthReading? ReadNow()
     {
         var linkLines = RunNvidiaSmi(
-            "--query-gpu=index,name,pcie.link.gen.current,pcie.link.width.current --format=csv,noheader,nounits");
+            "--query-gpu=index,pcie.link.gen.current,pcie.link.width.current --format=csv,noheader,nounits");
 
-        (string Index, int Gen, int Width)? matchedIndex = null;
+        var adapters = new List<(string Index, int Gen, int Width)>();
         foreach (var line in linkLines)
         {
             var parts = line.Split(',', StringSplitOptions.TrimEntries);
-            if (parts.Length != 4)
+            if (parts.Length == 3 &&
+                int.TryParse(parts[1], out var gen) &&
+                int.TryParse(parts[2], out var width))
             {
-                continue;
-            }
-
-            if (!adapterName.Contains(parts[1], StringComparison.OrdinalIgnoreCase) &&
-                !parts[1].Contains(adapterName, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (int.TryParse(parts[2], out var gen) && int.TryParse(parts[3], out var width))
-            {
-                matchedIndex = (parts[0], gen, width);
-                break;
+                adapters.Add((parts[0], gen, width));
             }
         }
 
-        if (matchedIndex is not { } match)
+        if (adapters.Count < 2)
         {
             return null;
         }
+
+        var minWidth = adapters.Min(a => a.Width);
+        var narrowest = adapters.Where(a => a.Width == minWidth).ToList();
+        // Every adapter reports the same width (no eGPU here, or this heuristic can't tell them
+        // apart) -- an honest "can't tell" beats guessing which one is the eGPU.
+        if (narrowest.Count != 1 || minWidth == adapters.Max(a => a.Width))
+        {
+            return null;
+        }
+
+        var match = narrowest[0];
 
         var dmonLines = RunNvidiaSmi("dmon -s pct -c 1");
         foreach (var line in dmonLines)

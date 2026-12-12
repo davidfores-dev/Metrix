@@ -227,11 +227,14 @@ public sealed class GpuMetricsService : IDisposable
     public GpuSensorReading ReadSensors() =>
         _sensorProvider?.Read() ?? new GpuSensorReading(null, null);
 
-    // Only meaningful for an NVIDIA second GPU (nvidia-smi is NVIDIA-only) -- null for anything
-    // else (single-GPU systems, AMD/Intel secondary cards, or if nvidia-smi isn't on PATH at
-    // all), which the HUD shows as an honest "N/D" rather than a guessed number.
+    // Only meaningful on an NVIDIA system (nvidia-smi is NVIDIA-only) with a second real GPU --
+    // null for anything else (single-GPU systems, non-NVIDIA cards, or if nvidia-smi isn't on
+    // PATH at all), which the HUD shows as an honest "N/D" rather than a guessed number. Which
+    // adapter is the eGPU is identified inside NvidiaEgpuBandwidthMonitor by PCIe link width, not
+    // by name -- see its remarks for why "secondary" (Metrix's own busier/quieter ranking, which
+    // flips tick to tick) isn't a safe way to pick it.
     public NvidiaEgpuBandwidthMonitor.EgpuBandwidthReading? ReadEgpuBandwidth(GpuAdapterReading? secondary) =>
-        secondary is { Vendor: GpuVendor.Nvidia } adapter ? _egpuBandwidthMonitor.Read(adapter.Name) : null;
+        secondary is not null && Vendor == GpuVendor.Nvidia ? _egpuBandwidthMonitor.Read() : null;
 
     public void Dispose() => _sensorProvider?.Dispose();
 
