@@ -141,10 +141,43 @@ public partial class OverlayWindow : Window
         {
             SetTitledText(SecondaryGpuTextBlock, secondaryGpuLine);
             SecondaryGpuTextBlock.Visibility = Visibility.Visible;
+
+            if (_viewModel.SecondaryGpuTempLine is { } secondaryGpuTempLine && _settings.ShowTemp)
+            {
+                SetTitledText(SecondaryGpuTempTextBlock, secondaryGpuTempLine);
+                SecondaryGpuTempTextBlock.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SecondaryGpuTempTextBlock.Visibility = Visibility.Collapsed;
+            }
+
+            if (_viewModel.SecondaryVramLine is { } secondaryVramLine && _settings.ShowVram)
+            {
+                SetTitledText(SecondaryGpuVramTextBlock, secondaryVramLine);
+                SecondaryGpuVramTextBlock.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SecondaryGpuVramTextBlock.Visibility = Visibility.Collapsed;
+            }
+
+            if (_viewModel.SecondaryFanLine is { } secondaryFanLine && _settings.ShowFan)
+            {
+                SetTitledText(SecondaryGpuFanTextBlock, secondaryFanLine);
+                SecondaryGpuFanTextBlock.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                SecondaryGpuFanTextBlock.Visibility = Visibility.Collapsed;
+            }
         }
         else
         {
             SecondaryGpuTextBlock.Visibility = Visibility.Collapsed;
+            SecondaryGpuTempTextBlock.Visibility = Visibility.Collapsed;
+            SecondaryGpuVramTextBlock.Visibility = Visibility.Collapsed;
+            SecondaryGpuFanTextBlock.Visibility = Visibility.Collapsed;
         }
         SetTitledText(CpuTextBlock, _viewModel.CpuLine);
         SetTitledText(TempTextBlock, _viewModel.GpuTempLine);
@@ -684,6 +717,7 @@ public partial class OverlayWindow : Window
         if (isGpu)
         {
             _settings.GpuNameOverride = dialog.ResultText;
+            _settings.GpuNameOverrideFor = _viewModel.LastAutoGpuName;
         }
         else
         {

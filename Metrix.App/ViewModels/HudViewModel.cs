@@ -153,11 +153,8 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
         var name = _settings.UseShortHardwareNames ? ShortenHardwareName(gpu.Name) : gpu.Name;
         var label = showName ? $" ({name})" : string.Empty;
-        var value = gpu.TotalVramMb > 0
-            ? $"{gpu.UsagePercent:0}%  ·  {gpu.UsedVramMb / 1024.0:0.0}/{Math.Round(gpu.TotalVramMb / 1024.0):0}GB"
-            : $"{gpu.UsagePercent:0}%";
 
-        return new TitledLine($"GPU2{label}", GpuTitleBrush(gpu.Vendor), value, GpuValueBrush(gpu.Vendor));
+        return new TitledLine($"GPU2{label}", GpuTitleBrush(gpu.Vendor), $"{gpu.UsagePercent:0}%", GpuValueBrush(gpu.Vendor));
     }
 
     // Every metric row is Title (static label, brand-colored by vendor) + Value (the reading,
@@ -201,6 +198,18 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // OverlayWindow hides the row entirely instead of showing a placeholder.
     private TitledLine? _secondaryGpuLine;
     public TitledLine? SecondaryGpuLine { get => _secondaryGpuLine; private set => SetField(ref _secondaryGpuLine, value); }
+
+    // Same four-row shape as the primary GPU block (name+usage, temp, VRAM, fan), with the
+    // second real GPU's own data -- null together with SecondaryGpuLine (single-GPU systems,
+    // or the toggle is off).
+    private TitledLine? _secondaryVramLine;
+    public TitledLine? SecondaryVramLine { get => _secondaryVramLine; private set => SetField(ref _secondaryVramLine, value); }
+
+    private TitledLine? _secondaryGpuTempLine;
+    public TitledLine? SecondaryGpuTempLine { get => _secondaryGpuTempLine; private set => SetField(ref _secondaryGpuTempLine, value); }
+
+    private TitledLine? _secondaryFanLine;
+    public TitledLine? SecondaryFanLine { get => _secondaryFanLine; private set => SetField(ref _secondaryFanLine, value); }
 
     // One line per physical core (never per logical thread), top to bottom, like Afterburner's
     // OSD -- populated only when the user enables the per-core breakdown.
@@ -326,7 +335,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
         var effectiveCpuName = !string.IsNullOrWhiteSpace(_settings.CpuNameOverride)
             ? _settings.CpuNameOverride
             : snapshot.CpuName;
-        var effectiveGpuName = !string.IsNullOrWhiteSpace(_settings.GpuNameOverride)
+        // Only substitute the override when it was captured for this exact adapter (or under
+        // the old single-GPU behavior, before GpuNameOverrideFor existed at all) -- otherwise
+        // the OTHER real GPU being active would still show the first card's nickname.
+        var gpuOverrideApplies = _settings.GpuNameOverrideFor is null ||
+            string.Equals(_settings.GpuNameOverrideFor, snapshot.GpuActiveAdapterName, StringComparison.Ordinal);
+        var effectiveGpuName = !string.IsNullOrWhiteSpace(_settings.GpuNameOverride) && gpuOverrideApplies
             ? _settings.GpuNameOverride
             : snapshot.GpuActiveAdapterName;
 
@@ -349,6 +363,34 @@ public sealed class HudViewModel : INotifyPropertyChanged
         CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush);
         GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush);
         SecondaryGpuLine = _settings.ShowGpuUsage ? BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.ShowGpuName) : null;
+
+        if (SecondaryGpuLine is not null && snapshot.SecondaryGpu is { } secondaryGpu)
+        {
+            var secondaryName = _settings.UseShortHardwareNames ? ShortenHardwareName(secondaryGpu.Name) : secondaryGpu.Name;
+            var secondaryLabel = _settings.ShowGpuName ? $" ({secondaryName})" : string.Empty;
+            var secondaryTitleBrush = GpuTitleBrush(secondaryGpu.Vendor);
+            var secondaryValueBrush = GpuValueBrush(secondaryGpu.Vendor);
+
+            var secondaryVramValue = secondaryGpu.TotalVramMb > 0
+                ? $"{secondaryGpu.UsedVramMb / 1024.0:0.0} / {Math.Round(secondaryGpu.TotalVramMb / 1024.0):0} GB"
+                : $"{secondaryGpu.UsedVramMb / 1024.0:0.0} GB";
+            SecondaryVramLine = new TitledLine($"VRAM2", secondaryTitleBrush, secondaryVramValue, secondaryValueBrush);
+
+            // No per-adapter sensor route exists for a second real GPU on this kind of hybrid
+            // internal+eGPU laptop (NvAPI_EnumPhysicalGPUs and LibreHardwareMonitorLib's own
+            // NVAPI-backed enumeration both only exposed one of the two real cards here, see
+            // GpuMetricsService/NvidiaNvApiSensorProvider) -- showing a number would misattribute
+            // the one sensor reading we do have to the wrong card, exactly what this project
+            // avoids elsewhere. Honest "N/D" until a real per-adapter sensor route exists.
+            SecondaryGpuTempLine = new TitledLine($"GPU temp2{secondaryLabel}", secondaryTitleBrush, "N/D", NeutralBrush);
+            SecondaryFanLine = new TitledLine("GPU fan2", secondaryTitleBrush, "N/D", NeutralBrush);
+        }
+        else
+        {
+            SecondaryVramLine = null;
+            SecondaryGpuTempLine = null;
+            SecondaryFanLine = null;
+        }
 
         // The real, usable total is always a little under the marketed capacity (reserved
         // firmware/BIOS memory for RAM, driver-reserved VRAM) -- rounding it to the nearest

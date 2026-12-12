@@ -98,6 +98,14 @@ public sealed class HudSettings
     public string? CpuNameOverride { get; set; }
     public string? GpuNameOverride { get; set; }
 
+    // The raw auto-detected GPU name GpuNameOverride was set for (captured at edit time). With
+    // two real GPUs that can each become "the active one" (see GpuMetricsService), applying the
+    // override unconditionally showed the wrong card's nickname whenever the OTHER real GPU
+    // became active. Null means "set under the old single-GPU behavior, before this field
+    // existed" -- applied unconditionally so existing single-GPU users see no change; it only
+    // starts gating once the user edits the name again (which re-captures this field).
+    public string? GpuNameOverrideFor { get; set; }
+
     public bool ShowCpuFrequency { get; set; } = true;
     public bool CompactShowCpuFrequency { get; set; } = true;
     public bool ShowCpuCoresDetail { get; set; } = false;

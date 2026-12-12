@@ -1,6 +1,7 @@
 using System.Management;
 using System.Text.RegularExpressions;
 using Metrix.App.Services.Gpu;
+using Microsoft.Win32;
 
 namespace Metrix.App.Services;
 
@@ -28,280 +29,101 @@ public readonly record struct GpuAdapterReading(string Name, GpuVendor Vendor, d
 /// With more than one GPU installed (e.g. an eGPU added alongside a laptop's internal GPU),
 /// summing every adapter's 3D engine usage together would be meaningless (could read over
 /// 100%, or blend an idle card with the one actually rendering). Instead this groups by
-/// physical adapter (the "phys_N" segment WMI puts in each counter instance's Name) and reports
-/// only whichever adapter currently has the highest 3D usage -- the one actually doing the
-/// work -- along with its friendly name, always, so the HUD shows which GPU that is.
+/// physical adapter and reports only whichever adapter currently has the highest 3D usage --
+/// the one actually doing the work -- along with its friendly name, always, so the HUD shows
+/// which GPU that is.
+///
+/// Adapters are identified by LUID (parsed from the "luid_0xHIGH_0xLOW" segment every counter
+/// instance name carries), not by the "phys_N" segment that used to be assumed to be a stable
+/// per-physical-adapter index. Confirmed wrong on a dual-dGPU laptop (internal GPU + Thunderbolt
+/// eGPU): every counter instance from BOTH real adapters reported "phys_0" -- this OS/driver
+/// combination doesn't split them by phys_N at all, which silently merged the two cards' usage
+/// into one. The LUID segment is what actually differs per adapter, and DXGI's AdapterLuid
+/// (see DxgiAdapterEnumerator) is exactly that same value, queried once at startup alongside
+/// each adapter's friendly name and real 64-bit VRAM size.
 /// </summary>
 public sealed class GpuMetricsService : IDisposable
 {
-    private static readonly Regex PhysIndexPattern = new(@"phys_(\d+)", RegexOptions.Compiled);
+    private static readonly Regex LuidPattern = new(@"luid_0x([0-9A-Fa-f]+)_0x([0-9A-Fa-f]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex EngIndexPattern = new(@"phys_\d+_eng_\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex VenDevPattern = new(@"VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    // Fallback only, used when the active adapter's index isn't known (e.g. 0% usage that
-    // tick) -- the max VRAM across every real adapter. With two real GPUs installed (dGPU +
-    // iGPU) this can be wrong for whichever one isn't the biggest; _adapterTotalVramMbInOrder
-    // below (matched per-device, not by index) is what ReadVram() actually prefers.
+    // Fallback only, used when the active adapter's LUID isn't known (e.g. 0% usage that tick)
+    // -- the max VRAM across every real adapter.
     private readonly double _totalVramMb;
     private readonly IGpuSensorProvider? _sensorProvider;
-    private readonly IReadOnlyList<string?> _adapterNamesInOrder;
-    private readonly IReadOnlyList<double> _adapterTotalVramMbInOrder;
+    private readonly IReadOnlyDictionary<long, DxgiAdapterEnumerator.Adapter> _adaptersByLuid;
 
     // Read once: which vendor's card is installed never changes while the app is running --
     // used only to pick the HUD's per-vendor title color (see HudViewModel).
     public GpuVendor Vendor { get; }
 
+    // DXGI's own placeholder name for an adapter it can't otherwise identify. Confirmed on a
+    // hybrid internal-GPU + Thunderbolt eGPU laptop: the internal GTX 1060 reports itself to
+    // DXGI under this generic name -- while still actively rendering, and while Device Manager/
+    // Win32_VideoController both correctly show it as "NVIDIA GeForce GTX 1060" -- a driver/
+    // hybrid-graphics quirk, not a software/WARP adapter (those are already filtered out by
+    // DxgiAdapterEnumerator via DXGI_ADAPTER_FLAG_SOFTWARE).
+    private const string GenericDxgiName = "Microsoft Basic Render Driver";
+
     public GpuMetricsService()
     {
-        (_adapterNamesInOrder, _adapterTotalVramMbInOrder) = ReadAdapterInfoInOrder();
-        _totalVramMb = _adapterTotalVramMbInOrder.Count > 0 ? _adapterTotalVramMbInOrder.Max() : 0;
+        _adaptersByLuid = ResolveAdapters().ToDictionary(a => a.Luid);
+        _totalVramMb = _adaptersByLuid.Count > 0 ? _adaptersByLuid.Values.Max(a => a.TotalVramMb) : 0;
         _sensorProvider = GpuSensorProviderFactory.CreateForDetectedVendor();
         Vendor = GpuVendorDetector.DetectPrimaryVendor();
     }
 
-    public GpuSensorReading ReadSensors() =>
-        _sensorProvider?.Read() ?? new GpuSensorReading(null, null);
-
-    public void Dispose() => _sensorProvider?.Dispose();
-
-    // Single combined read result for one tick: usage% and VRAM for the active adapter, plus a
-    // secondary adapter if a second real GPU is also actively working. Computed from exactly one
-    // WMI "GPUEngine" query and one "GPUAdapterMemory" query per call -- ReadUsagePercent(),
-    // ReadVram() and ReadSecondaryActiveAdapter() used to each independently re-run those same
-    // two WMI queries (3x + 2x per tick, i.e. every 500ms), which is pure wasted WMI/COM overhead
-    // on top of whatever cost those queries already have.
-    public readonly record struct GpuTickReading(GpuUsageReading Usage, double VramUsedMb, double VramTotalMb, GpuAdapterReading? Secondary);
-
-    public GpuTickReading ReadTick()
+    // DXGI gives the authoritative LUID (what the GPUEngine/GPUAdapterMemory counters key by)
+    // and, usually, the right name + a real 64-bit VRAM size. When it instead reports
+    // GenericDxgiName for a real adapter, this substitutes the name (and VRAM, since DXGI's
+    // figure for a misidentified entry can't be trusted either) from Win32_VideoController --
+    // but only when exactly one real GPU there isn't already claimed by a properly-named DXGI
+    // entry, so a genuinely ambiguous case falls back to an honest generic label instead of a
+    // guess that could be wrong.
+    private static IReadOnlyList<DxgiAdapterEnumerator.Adapter> ResolveAdapters()
     {
-        var usagePerAdapter = ReadPerAdapterUsage3DPercent();
-        var vramPerAdapter = ReadPerAdapterVramBytes();
+        var dxgiAdapters = DxgiAdapterEnumerator.EnumerateAdapters();
+        var wmiAdapters = ReadRealAdaptersFromWmi();
 
-        var usage = ComputeUsage(usagePerAdapter);
-        var (vramUsedMb, vramTotalMb) = ComputeVram(usagePerAdapter, vramPerAdapter);
-        var secondary = ComputeSecondaryActiveAdapter(usage.AdapterName, usagePerAdapter, vramPerAdapter);
+        var claimedNames = new HashSet<string>(
+            dxgiAdapters.Where(a => a.Name != GenericDxgiName).Select(a => a.Name),
+            StringComparer.OrdinalIgnoreCase);
+        var unclaimedWmi = wmiAdapters.Where(w => !claimedNames.Contains(w.Name)).ToList();
 
-        return new GpuTickReading(usage, vramUsedMb, vramTotalMb, secondary);
-    }
-
-    private GpuUsageReading ComputeUsage(Dictionary<int, double> perAdapter)
-    {
-        if (perAdapter.Count == 0)
+        var resolved = new List<DxgiAdapterEnumerator.Adapter>();
+        foreach (var adapter in dxgiAdapters)
         {
-            return new GpuUsageReading(0, null, false);
-        }
-
-        var active = perAdapter.OrderByDescending(kv => kv.Value).First();
-        var multiple = perAdapter.Count > 1;
-        var name = active.Key < _adapterNamesInOrder.Count ? _adapterNamesInOrder[active.Key] : null;
-
-        return new GpuUsageReading(Math.Clamp(active.Value, 0, 100), name, multiple);
-    }
-
-    private (double usedMb, double totalMb) ComputeVram(Dictionary<int, double> usagePerAdapter, Dictionary<int, double> vramPerAdapter)
-    {
-        var activePhysIndex = -1;
-        if (usagePerAdapter.Count > 0)
-        {
-            var active = usagePerAdapter.OrderByDescending(kv => kv.Value).First();
-            if (active.Key < _adapterNamesInOrder.Count && _adapterNamesInOrder[active.Key] is not null)
+            if (adapter.Name != GenericDxgiName)
             {
-                activePhysIndex = active.Key;
-            }
-        }
-
-        if (vramPerAdapter.Count == 0)
-        {
-            return (0, _totalVramMb);
-        }
-
-        // Report VRAM for whichever adapter is actually active (same one ReadUsagePercent
-        // picked), not an arbitrary sum across every installed GPU.
-        var usedBytes = activePhysIndex >= 0 && vramPerAdapter.TryGetValue(activePhysIndex, out var v)
-            ? v
-            : vramPerAdapter.Values.Max();
-
-        var usedMb = usedBytes / 1024.0 / 1024.0;
-
-        // Prefer the active adapter's own VRAM size (matched by hardware ID, see
-        // ReadAdapterInfoInOrder) over the across-every-GPU max -- with two real GPUs
-        // installed (dGPU + iGPU, or a Lossless Scaling-style dual-GPU setup) the active
-        // one isn't always the biggest. Win32_VideoController.AdapterRAM is also a 32-bit
-        // field that wraps/truncates past ~4GB, which is why this prefers the registry
-        // value and falls back to "unknown" rather than a visibly wrong number.
-        var activeTotalMb = activePhysIndex >= 0 && activePhysIndex < _adapterTotalVramMbInOrder.Count
-            ? _adapterTotalVramMbInOrder[activePhysIndex]
-            : 0;
-        var totalMb = activeTotalMb > usedMb ? activeTotalMb : (_totalVramMb > usedMb ? _totalVramMb : 0);
-
-        return (usedMb, totalMb);
-    }
-
-    // A second real GPU actively working (nonzero 3D usage) in the same tick as the primary
-    // one, besides it rather than instead of it -- e.g. a Lossless Scaling-style setup where an
-    // iGPU does frame generation while the dGPU renders the game. Returns null the vast
-    // majority of the time (single-GPU systems, or a second real GPU that's simply idle).
-    private GpuAdapterReading? ComputeSecondaryActiveAdapter(string? primaryAdapterName, Dictionary<int, double> usagePerAdapter, Dictionary<int, double> vramPerAdapter)
-    {
-        try
-        {
-            if (usagePerAdapter.Count < 2)
-            {
-                return null;
+                resolved.Add(adapter);
+                continue;
             }
 
-            var primaryPhysIndex = primaryAdapterName is not null
-                ? _adapterNamesInOrder.ToList().IndexOf(primaryAdapterName)
-                : -1;
-
-            var secondaryEntries = usagePerAdapter
-                .Where(kv => kv.Key != primaryPhysIndex && kv.Value > 0)
-                .OrderByDescending(kv => kv.Value)
-                .ToList();
-            if (secondaryEntries.Count == 0)
+            if (unclaimedWmi.Count == 1)
             {
-                return null;
-            }
-
-            var (physIndex, percent) = secondaryEntries[0];
-            var name = physIndex < _adapterNamesInOrder.Count ? _adapterNamesInOrder[physIndex] : null;
-            if (name is null)
-            {
-                return null;
-            }
-
-            var usedMb = vramPerAdapter.TryGetValue(physIndex, out var bytes) ? bytes / 1024.0 / 1024.0 : 0;
-            var totalMb = physIndex < _adapterTotalVramMbInOrder.Count ? _adapterTotalVramMbInOrder[physIndex] : 0;
-            var effectiveTotalMb = totalMb > usedMb ? totalMb : 0;
-
-            return new GpuAdapterReading(name, GpuVendorDetector.ClassifyVendor(name), Math.Clamp(percent, 0, 100), usedMb, effectiveTotalMb);
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    // Keyed by "phys_N" (a real PCI adapter's own slot, see IsRealGpuIndex) -> summed 3D-engine
-    // utilization percentage for that adapter.
-    private Dictionary<int, double> ReadPerAdapterUsage3DPercent()
-    {
-        // Same method as Task Manager: sum every process's share of each individual engine
-        // ("eng_N"), then the adapter's load is its busiest engine. Counting only engtype_3D read
-        // ~8% in D3D12 games such as Shadow of the Tomb Raider, which do most of their work on
-        // compute queues, while RTSS/the driver showed ~97%.
-        var perEngine = new Dictionary<(int phys, string eng), double>();
-        var perAdapter = new Dictionary<int, double>();
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
-
-            foreach (ManagementObject obj in searcher.Get())
-            {
-                var name = obj["Name"] as string ?? string.Empty;
-                var engMatch = EngIndexPattern.Match(name);
-                if (!engMatch.Success)
+                var real = unclaimedWmi[0];
+                unclaimedWmi.RemoveAt(0);
+                resolved.Add(adapter with
                 {
-                    continue;
-                }
-
-                if (obj["UtilizationPercentage"] is not ulong value)
-                {
-                    continue;
-                }
-
-                var physIndex = ExtractPhysIndex(name);
-                if (!IsRealGpuIndex(physIndex))
-                {
-                    // Not a real PCI graphics card -- a virtual display adapter (e.g. Meta Quest
-                    // Link's "Meta Virtual Monitor") still gets its own phys_N slot here even
-                    // when no headset is connected. Counting it made a single-GPU system look
-                    // like it had a second card, and could even get picked as "the active one".
-                    continue;
-                }
-
-                var key = (physIndex, engMatch.Value.ToLowerInvariant());
-                perEngine[key] = perEngine.GetValueOrDefault(key) + value;
+                    Name = real.Name,
+                    TotalVramMb = real.TotalVramMb > 0 ? real.TotalVramMb : adapter.TotalVramMb
+                });
             }
-
-            foreach (var ((phys, _), engineTotal) in perEngine)
+            else
             {
-                perAdapter[phys] = Math.Max(perAdapter.GetValueOrDefault(phys), engineTotal);
+                resolved.Add(adapter with { Name = "GPU secundaria" });
             }
         }
-        catch
-        {
-            // Leave whatever was collected so far (possibly empty) -- callers treat an empty
-            // dictionary as "no usage data this tick".
-        }
 
-        return perAdapter;
+        return resolved;
     }
 
-    // Keyed by "phys_N" -> summed dedicated-VRAM usage in bytes for that adapter.
-    private Dictionary<int, double> ReadPerAdapterVramBytes()
+    // Best-effort name + VRAM-total lookup, one entry per *real* GPU (Win32_VideoController's
+    // PNPDeviceID starts with "PCI\" only for adapters actually sitting on the PCI bus) -- used
+    // only to fix up a DXGI entry that reported GenericDxgiName, see ResolveAdapters above.
+    private static List<(string Name, double TotalVramMb)> ReadRealAdaptersFromWmi()
     {
-        var perAdapter = new Dictionary<int, double>();
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(
-                "SELECT Name, DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
-
-            foreach (ManagementObject obj in searcher.Get())
-            {
-                var name = obj["Name"] as string ?? string.Empty;
-                if (obj["DedicatedUsage"] is not ulong value)
-                {
-                    continue;
-                }
-
-                var physIndex = ExtractPhysIndex(name);
-                if (!IsRealGpuIndex(physIndex))
-                {
-                    continue;
-                }
-
-                perAdapter[physIndex] = perAdapter.GetValueOrDefault(physIndex) + value;
-            }
-        }
-        catch
-        {
-            // Leave whatever was collected so far.
-        }
-
-        return perAdapter;
-    }
-
-    private static int ExtractPhysIndex(string counterInstanceName)
-    {
-        var match = PhysIndexPattern.Match(counterInstanceName);
-        return match.Success && int.TryParse(match.Groups[1].Value, out var index) ? index : 0;
-    }
-
-    // A "phys_N" slot only counts as a real GPU if that position is within the real-adapter
-    // list (see ReadAdapterInfoInOrder) -- every entry in that list is already a real PCI card.
-    private bool IsRealGpuIndex(int physIndex) =>
-        physIndex >= 0 && physIndex < _adapterNamesInOrder.Count;
-
-    // Best-effort name + VRAM-total lookup, one entry per *real* GPU, in the order the OS's GPU
-    // scheduler assigns "phys_N" slots in the performance counters.
-    //
-    // This used to build one entry per Win32_VideoController row (keeping virtual/software
-    // display adapters, e.g. Meta Quest Link's "Meta Virtual Monitor", as a null placeholder)
-    // on the theory that WMI's row order lines up with "phys_N". That's wrong: a virtual
-    // adapter with no 3D engine doesn't consume a "phys_N" slot at all -- confirmed on a
-    // single-real-GPU machine where WMI enumerated a virtual "Virtual Desktop Monitor" adapter
-    // *before* the real NVIDIA card, yet the perf counters still reported the card alone as
-    // "phys_0". Keeping the virtual entry as a placeholder shifted every real adapter's index
-    // by one and made the real GPU look like it wasn't a real GPU at all (0% usage, 0 VRAM).
-    // "phys_N" numbers only real adapters, so this list must too: skip virtual rows entirely
-    // instead of reserving a slot for them. Win32_VideoController's PNPDeviceID starts with
-    // "PCI\" only for adapters actually sitting on the PCI bus (real graphics cards).
-    private static (IReadOnlyList<string?> Names, IReadOnlyList<double> TotalVramMb) ReadAdapterInfoInOrder()
-    {
-        var names = new List<string?>();
-        var totals = new List<double>();
+        var result = new List<(string, double)>();
         try
         {
             using var searcher = new ManagementObjectSearcher("SELECT Name, PNPDeviceID, AdapterRAM FROM Win32_VideoController");
@@ -313,39 +135,31 @@ public sealed class GpuMetricsService : IDisposable
                     continue;
                 }
 
-                names.Add(obj["Name"] as string ?? "GPU");
-
-                // Prefer the registry's 64-bit size for this exact device (matched by its
-                // VEN_/DEV_ hardware ID, not by assuming registry subkey order lines up with
-                // this query's order) -- Win32_VideoController.AdapterRAM is a 32-bit field
-                // that wraps/truncates past ~4GB, which is why a 12 GB card was showing as
-                // "4 GB total".
+                var name = obj["Name"] as string ?? "GPU";
                 var totalMb = ReadTotalVramMbForDevice(pnpDeviceId);
                 if (totalMb <= 0 && obj["AdapterRAM"] is uint ram && ram > 0)
                 {
                     totalMb = ram / 1024.0 / 1024.0;
                 }
 
-                totals.Add(totalMb);
+                result.Add((name, totalMb));
             }
         }
         catch
         {
-            // Leave whatever was collected; callers treat a short/empty list as "unknown".
+            // Leave whatever was collected; caller treats a short/empty list as "no fallback
+            // name available".
         }
 
-        return (names, totals);
+        return result;
     }
 
     // Modern AMD/NVIDIA/Intel drivers publish the real, 64-bit VRAM size in the registry --
-    // the same place tools like GPU-Z read it from -- under a per-adapter subkey identified by
-    // its own "MatchingDeviceId" hardware ID. Matching on that (rather than assuming registry
-    // subkey order matches Win32_VideoController's order) is what lets this pick the right
-    // adapter's size when two real GPUs are installed at once (dGPU + iGPU, or a Lossless
-    // Scaling-style dual-GPU setup).
+    // matched by hardware ID (VEN_/DEV_) rather than assumed subkey order -- since
+    // Win32_VideoController.AdapterRAM is a 32-bit field that wraps/truncates past ~4GB.
     private static double ReadTotalVramMbForDevice(string pnpDeviceId)
     {
-        var venDevMatch = VenDevPattern.Match(pnpDeviceId);
+        var venDevMatch = Regex.Match(pnpDeviceId, @"VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}", RegexOptions.IgnoreCase);
         if (!venDevMatch.Success)
         {
             return 0;
@@ -356,7 +170,7 @@ public sealed class GpuMetricsService : IDisposable
         double best = 0;
         try
         {
-            using var classKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(classKeyPath);
+            using var classKey = Registry.LocalMachine.OpenSubKey(classKeyPath);
             if (classKey is null)
             {
                 return 0;
@@ -390,4 +204,228 @@ public sealed class GpuMetricsService : IDisposable
 
         return best;
     }
+
+    public GpuSensorReading ReadSensors() =>
+        _sensorProvider?.Read() ?? new GpuSensorReading(null, null);
+
+    public void Dispose() => _sensorProvider?.Dispose();
+
+    // Single combined read result for one tick: usage% and VRAM for the active adapter, plus a
+    // secondary adapter if a second real GPU is also actively working. Computed from exactly one
+    // WMI "GPUEngine" query and one "GPUAdapterMemory" query per call -- ReadUsagePercent(),
+    // ReadVram() and ReadSecondaryActiveAdapter() used to each independently re-run those same
+    // two WMI queries (3x + 2x per tick, i.e. every 500ms), which is pure wasted WMI/COM overhead
+    // on top of whatever cost those queries already have.
+    public readonly record struct GpuTickReading(GpuUsageReading Usage, double VramUsedMb, double VramTotalMb, GpuAdapterReading? Secondary);
+
+    public GpuTickReading ReadTick()
+    {
+        var usagePerAdapter = ReadPerAdapterUsage3DPercent();
+        var vramPerAdapter = ReadPerAdapterVramBytes();
+
+        var usage = ComputeUsage(usagePerAdapter);
+        var (vramUsedMb, vramTotalMb) = ComputeVram(usagePerAdapter, vramPerAdapter);
+        var secondary = ComputeSecondaryActiveAdapter(usage.AdapterName, usagePerAdapter, vramPerAdapter);
+
+        return new GpuTickReading(usage, vramUsedMb, vramTotalMb, secondary);
+    }
+
+    private GpuUsageReading ComputeUsage(Dictionary<long, double> perAdapter)
+    {
+        if (perAdapter.Count == 0)
+        {
+            return new GpuUsageReading(0, null, false);
+        }
+
+        var active = perAdapter.OrderByDescending(kv => kv.Value).First();
+        var multiple = perAdapter.Count > 1;
+        var name = _adaptersByLuid.TryGetValue(active.Key, out var adapter) ? adapter.Name : null;
+
+        return new GpuUsageReading(Math.Clamp(active.Value, 0, 100), name, multiple);
+    }
+
+    private (double usedMb, double totalMb) ComputeVram(Dictionary<long, double> usagePerAdapter, Dictionary<long, double> vramPerAdapter)
+    {
+        var activeLuid = (long?)null;
+        if (usagePerAdapter.Count > 0)
+        {
+            var active = usagePerAdapter.OrderByDescending(kv => kv.Value).First();
+            if (_adaptersByLuid.ContainsKey(active.Key))
+            {
+                activeLuid = active.Key;
+            }
+        }
+
+        if (vramPerAdapter.Count == 0)
+        {
+            return (0, _totalVramMb);
+        }
+
+        // Report VRAM for whichever adapter is actually active (same one ReadUsagePercent
+        // picked), not an arbitrary sum across every installed GPU.
+        var usedBytes = activeLuid is not null && vramPerAdapter.TryGetValue(activeLuid.Value, out var v)
+            ? v
+            : vramPerAdapter.Values.Max();
+
+        var usedMb = usedBytes / 1024.0 / 1024.0;
+
+        // Prefer the active adapter's own VRAM size over the across-every-GPU max -- with two
+        // real GPUs installed (dGPU + iGPU, or a Lossless Scaling-style dual-GPU setup) the
+        // active one isn't always the biggest.
+        var activeTotalMb = activeLuid is not null && _adaptersByLuid.TryGetValue(activeLuid.Value, out var activeAdapter)
+            ? activeAdapter.TotalVramMb
+            : 0;
+        var totalMb = activeTotalMb > usedMb ? activeTotalMb : (_totalVramMb > usedMb ? _totalVramMb : 0);
+
+        return (usedMb, totalMb);
+    }
+
+    // Every real GPU besides the primary one, always shown when a second one is actually
+    // installed -- not only while it happens to be doing work. With a laptop's internal GPU
+    // plus an eGPU, the user wants both cards' own usage/VRAM visible at all times (e.g. to
+    // notice when the "wrong" one is idle while the other one does all the work), not just a
+    // row that comes and goes. Usage/VRAM default to 0 for a tick where that adapter produced
+    // no WMI counter instance at all (fully idle: no process has any engine open on it).
+    private GpuAdapterReading? ComputeSecondaryActiveAdapter(string? primaryAdapterName, Dictionary<long, double> usagePerAdapter, Dictionary<long, double> vramPerAdapter)
+    {
+        try
+        {
+            if (_adaptersByLuid.Count < 2)
+            {
+                return null;
+            }
+
+            var primaryLuid = primaryAdapterName is not null
+                ? _adaptersByLuid.FirstOrDefault(kv => kv.Value.Name == primaryAdapterName).Key
+                : (long?)null;
+
+            var secondaryLuid = _adaptersByLuid.Keys.FirstOrDefault(luid => luid != primaryLuid);
+            if (!_adaptersByLuid.TryGetValue(secondaryLuid, out var adapter))
+            {
+                return null;
+            }
+
+            var percent = usagePerAdapter.TryGetValue(secondaryLuid, out var pct) ? pct : 0;
+            var usedMb = vramPerAdapter.TryGetValue(secondaryLuid, out var bytes) ? bytes / 1024.0 / 1024.0 : 0;
+            var effectiveTotalMb = adapter.TotalVramMb > usedMb ? adapter.TotalVramMb : 0;
+
+            return new GpuAdapterReading(adapter.Name, GpuVendorDetector.ClassifyVendor(adapter.Name), Math.Clamp(percent, 0, 100), usedMb, effectiveTotalMb);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // Keyed by LUID (see ExtractLuid) -> summed 3D-engine utilization percentage for that adapter.
+    private Dictionary<long, double> ReadPerAdapterUsage3DPercent()
+    {
+        // Same method as Task Manager: sum every process's share of each individual engine
+        // ("eng_N"), then the adapter's load is its busiest engine. Counting only engtype_3D read
+        // ~8% in D3D12 games such as Shadow of the Tomb Raider, which do most of their work on
+        // compute queues, while RTSS/the driver showed ~97%.
+        var perEngine = new Dictionary<(long luid, string eng), double>();
+        var perAdapter = new Dictionary<long, double>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
+
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                var name = obj["Name"] as string ?? string.Empty;
+                var engMatch = EngIndexPattern.Match(name);
+                if (!engMatch.Success)
+                {
+                    continue;
+                }
+
+                if (obj["UtilizationPercentage"] is not ulong value)
+                {
+                    continue;
+                }
+
+                var luid = ExtractLuid(name);
+                if (luid is null || !IsRealGpuLuid(luid.Value))
+                {
+                    // Not a real PCI graphics card -- a virtual display adapter (e.g. Meta Quest
+                    // Link's "Meta Virtual Monitor") or DXGI's own WARP/software adapter still
+                    // shows up here. Counting it made a single-GPU system look like it had a
+                    // second card, and could even get picked as "the active one".
+                    continue;
+                }
+
+                var key = (luid.Value, engMatch.Value.ToLowerInvariant());
+                perEngine[key] = perEngine.GetValueOrDefault(key) + value;
+            }
+
+            foreach (var ((luid, _), engineTotal) in perEngine)
+            {
+                perAdapter[luid] = Math.Max(perAdapter.GetValueOrDefault(luid), engineTotal);
+            }
+        }
+        catch
+        {
+            // Leave whatever was collected so far (possibly empty) -- callers treat an empty
+            // dictionary as "no usage data this tick".
+        }
+
+        return perAdapter;
+    }
+
+    // Keyed by LUID -> summed dedicated-VRAM usage in bytes for that adapter.
+    private Dictionary<long, double> ReadPerAdapterVramBytes()
+    {
+        var perAdapter = new Dictionary<long, double>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name, DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory");
+
+            foreach (ManagementObject obj in searcher.Get())
+            {
+                var name = obj["Name"] as string ?? string.Empty;
+                if (obj["DedicatedUsage"] is not ulong value)
+                {
+                    continue;
+                }
+
+                var luid = ExtractLuid(name);
+                if (luid is null || !IsRealGpuLuid(luid.Value))
+                {
+                    continue;
+                }
+
+                perAdapter[luid.Value] = perAdapter.GetValueOrDefault(luid.Value) + value;
+            }
+        }
+        catch
+        {
+            // Leave whatever was collected so far.
+        }
+
+        return perAdapter;
+    }
+
+    private static long? ExtractLuid(string counterInstanceName)
+    {
+        var match = LuidPattern.Match(counterInstanceName);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        if (!uint.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.HexNumber, null, out var high) ||
+            !uint.TryParse(match.Groups[2].Value, System.Globalization.NumberStyles.HexNumber, null, out var low))
+        {
+            return null;
+        }
+
+        return ((long)high << 32) | low;
+    }
+
+    // A LUID only counts as a real GPU if DXGI itself enumerated it (see DxgiAdapterEnumerator) --
+    // that list already excludes the software/WARP adapter and is the same identity space these
+    // counters' LUID segment comes from.
+    private bool IsRealGpuLuid(long luid) => _adaptersByLuid.ContainsKey(luid);
 }

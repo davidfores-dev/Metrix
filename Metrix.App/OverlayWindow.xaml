@@ -37,14 +37,17 @@
                         <Path x:Name="FrameGraphLine" Stroke="#7CFC00" StrokeThickness="1.2"/>
                     </Canvas>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
-                    <!-- Bloque GPU: todo lo de la tarjeta gráfica junto -->
+                    <!-- Bloque GPU 1: todo lo de la tarjeta gráfica principal junto -->
                     <TextBlock x:Name="GpuTextBlock" FontFamily="Consolas" FontSize="13" MouseLeftButtonDown="OnNameTextMouseDown" Effect="{StaticResource TextOutline}"/>
-                    <!-- Solo visible cuando una segunda GPU real esta trabajando a la vez (ej.
-                         iGPU haciendo frame generation mientras la dGPU renderiza el juego). -->
-                    <TextBlock x:Name="SecondaryGpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
+                    <!-- Bloque GPU 2: mismos cuatro datos, duplicados, solo visible cuando hay
+                         una segunda GPU real instalada (ver GpuMetricsService.ResolveAdapters). -->
+                    <TextBlock x:Name="SecondaryGpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="SecondaryGpuTempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="SecondaryGpuVramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="SecondaryGpuFanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <Separator Margin="0,6,0,4" Opacity="0.3"/>
                     <!-- Bloque CPU: todo lo del procesador (y la RAM, que es suya) junto -->
                     <TextBlock x:Name="CpuTextBlock" FontFamily="Consolas" FontSize="13" MouseLeftButtonDown="OnNameTextMouseDown" Effect="{StaticResource TextOutline}"/>
