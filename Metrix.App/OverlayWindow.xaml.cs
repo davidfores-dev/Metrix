@@ -194,6 +194,7 @@ public partial class OverlayWindow : Window
         SetTitledText(TempTextBlock, _viewModel.GpuTempLine);
         SetTitledText(CpuTempTextBlock, _viewModel.CpuTempLine);
         SetTitledText(CpuFreqTextBlock, _viewModel.CpuFreqLine);
+        SetTitledText(CpuTopologyTextBlock, _viewModel.CpuTopologyLine);
         SetTitledText(RamTextBlock, _viewModel.RamLine);
         SetTitledText(VramTextBlock, _viewModel.VramLine);
         SetTitledText(FanTextBlock, _viewModel.FanLine);
@@ -640,6 +641,7 @@ public partial class OverlayWindow : Window
         TempTextBlock.Visibility = ToVisibility(_settings.ShowTemp);
         CpuTempTextBlock.Visibility = ToVisibility(_settings.ShowCpuTemp);
         CpuFreqTextBlock.Visibility = ToVisibility(_settings.ShowCpuFrequency);
+        CpuTopologyTextBlock.Visibility = ToVisibility(_settings.ShowCpuTopology);
         CpuCoresDetailPanel.Visibility = ToVisibility(_settings.ShowCpuFrequency && _settings.ShowCpuCoresDetail);
         RamTextBlock.Visibility = ToVisibility(_settings.ShowRam);
         VramTextBlock.Visibility = ToVisibility(_settings.ShowVram);

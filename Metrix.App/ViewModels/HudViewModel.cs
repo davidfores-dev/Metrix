@@ -183,6 +183,10 @@ public sealed class HudViewModel : INotifyPropertyChanged
     private TitledLine _cpuFreqLine = new("CPU clock", NeutralBrush, "N/D", NeutralBrush);
     public TitledLine CpuFreqLine { get => _cpuFreqLine; private set => SetField(ref _cpuFreqLine, value); }
 
+    // "4 núcleos / 8 hilos" -- see HudSettings.ShowCpuTopology.
+    private TitledLine _cpuTopologyLine = new("CPU", NeutralBrush, "N/D", NeutralBrush);
+    public TitledLine CpuTopologyLine { get => _cpuTopologyLine; private set => SetField(ref _cpuTopologyLine, value); }
+
     private TitledLine _ramLine = new("RAM", NeutralBrush, "--", GoodBrush);
     public TitledLine RamLine { get => _ramLine; private set => SetField(ref _ramLine, value); }
 
@@ -482,6 +486,14 @@ public sealed class HudViewModel : INotifyPropertyChanged
             CpuFreqLine = new TitledLine($"CPU clock{cpuLabel}", cpuTitleBrush, "N/D", cpuValueBrush);
         }
 
+        CpuTopologyLine = snapshot.CpuPhysicalCoreCount > 0
+            ? new TitledLine(
+                $"CPU núcleos{cpuLabel}",
+                cpuTitleBrush,
+                $"{snapshot.CpuPhysicalCoreCount} núcleos / {snapshot.CpuLogicalThreadCount} hilos",
+                cpuValueBrush)
+            : new TitledLine($"CPU núcleos{cpuLabel}", cpuTitleBrush, "N/D", cpuValueBrush);
+
         // FpsLine/FrameTimeText/FrameTimeHistory are kept current by the separate, much faster
         // TickFrameAsync loop instead (see below) -- caching the brushes here is enough for it to
         // color FpsLine correctly without needing its own WMI-backed GPU-vendor lookup.
@@ -527,6 +539,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
         if (_settings.CompactShowCpuUsage)
         {
             CompactLines.Add(new TitledLine($"CPU{compactCpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush));
+        }
+
+        if (_settings.CompactShowCpuTopology && snapshot.CpuPhysicalCoreCount > 0)
+        {
+            var value = $"{snapshot.CpuPhysicalCoreCount}n/{snapshot.CpuLogicalThreadCount}h";
+            CompactLines.Add(new TitledLine("CPU núcleos", cpuTitleBrush, value, cpuValueBrush));
         }
 
         if (_settings.CompactShowTemp && snapshot.GpuTemperatureCelsius.HasValue)

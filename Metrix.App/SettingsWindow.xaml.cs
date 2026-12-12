@@ -79,6 +79,8 @@ public partial class SettingsWindow : Window
         UsePawnIoCheck.IsChecked = settings.UsePawnIoForCpuTemp;
         ShowCpuFreqCheck.IsChecked = settings.ShowCpuFrequency;
         CompactShowCpuFreqCheck.IsChecked = settings.CompactShowCpuFrequency;
+        ShowCpuTopologyCheck.IsChecked = settings.ShowCpuTopology;
+        CompactShowCpuTopologyCheck.IsChecked = settings.CompactShowCpuTopology;
         ShowCpuCoresDetailCheck.IsChecked = settings.ShowCpuCoresDetail;
         CompactShowCpuCoresDetailCheck.IsChecked = settings.CompactShowCpuCoresDetail;
         ShowCpuCoreUsageCheck.IsChecked = settings.ShowCpuCoreUsage;
@@ -278,6 +280,8 @@ public partial class SettingsWindow : Window
         _settings.UsePawnIoForCpuTemp = UsePawnIoCheck.IsChecked == true;
         _settings.ShowCpuFrequency = ShowCpuFreqCheck.IsChecked == true;
         _settings.CompactShowCpuFrequency = CompactShowCpuFreqCheck.IsChecked == true;
+        _settings.ShowCpuTopology = ShowCpuTopologyCheck.IsChecked == true;
+        _settings.CompactShowCpuTopology = CompactShowCpuTopologyCheck.IsChecked == true;
         _settings.ShowCpuCoresDetail = ShowCpuCoresDetailCheck.IsChecked == true;
         _settings.CompactShowCpuCoresDetail = CompactShowCpuCoresDetailCheck.IsChecked == true;
         _settings.ShowCpuCoreUsage = ShowCpuCoreUsageCheck.IsChecked == true;

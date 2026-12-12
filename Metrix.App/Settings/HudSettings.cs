@@ -115,6 +115,12 @@ public sealed class HudSettings
     // to its clock speed instead of showing clock alone. Advanced-only: the compact line only
     // ever lists each core's clock, never its usage, to keep the single line from running away.
     public bool ShowCpuCoreUsage { get; set; } = false;
+
+    // "4 núcleos / 8 hilos" -- static for the whole session (topology doesn't change at
+    // runtime), shown as its own row rather than folded into CpuFreqLine/CpuCoresDetailPanel so
+    // it stays visible even with the per-core breakdown turned off.
+    public bool ShowCpuTopology { get; set; } = false;
+    public bool CompactShowCpuTopology { get; set; } = false;
     public bool ShowRam { get; set; } = true;
     public bool CompactShowRam { get; set; } = true;
 

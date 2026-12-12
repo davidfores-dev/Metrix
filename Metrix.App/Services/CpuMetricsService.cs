@@ -58,9 +58,18 @@ public sealed class CpuMetricsService : IDisposable
     public string? Name { get; }
     public CpuVendor Vendor { get; }
 
+    // Real physical core count (e.g. 4 on an i7-7700HQ) and logical thread count (8 on the same
+    // CPU, with hyperthreading/SMT) -- from the same topology query ReadPerCoreFrequencyMhz/
+    // ReadPerCoreUsagePercent already use, not Environment.ProcessorCount alone (which only gives
+    // the thread count, not the physical split).
+    public int PhysicalCoreCount { get; }
+    public int LogicalThreadCount { get; }
+
     public CpuMetricsService()
     {
         _physicalCoreThreadIndices = DetectPhysicalCoreTopology();
+        PhysicalCoreCount = _physicalCoreThreadIndices.Length;
+        LogicalThreadCount = _physicalCoreThreadIndices.Sum(core => core.Length);
         _baseClockMhz = ReadBaseClockMhz();
         (Name, Vendor) = ReadProcessorInfo();
     }

@@ -67,6 +67,8 @@ public sealed class MetricsAggregator : IDisposable
             CpuTemperatureCelsius = cpuTempCelsius,
             CpuCoreFrequenciesMhz = _cpu.ReadPerCoreFrequencyMhz(),
             CpuCoreUsagePercent = _cpu.ReadPerCoreUsagePercent(),
+            CpuPhysicalCoreCount = _cpu.PhysicalCoreCount,
+            CpuLogicalThreadCount = _cpu.LogicalThreadCount,
             GpuUsagePercent = gpuUsage.Percent,
             GpuActiveAdapterName = gpuUsage.AdapterName,
             GpuVendor = _gpu.Vendor,
