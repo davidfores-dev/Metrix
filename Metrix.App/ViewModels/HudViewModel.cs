@@ -144,14 +144,17 @@ public sealed class HudViewModel : INotifyPropertyChanged
     // vendor rather than the primary GPU's -- only built when one is actually working at the
     // same time as the primary (see MetricsSnapshot.SecondaryGpu); null otherwise, which hides
     // the row entirely instead of showing an empty/placeholder one.
-    private TitledLine? BuildSecondaryGpuLine(GpuAdapterReading? secondaryGpu, bool showName)
+    // alwaysShortName is set by the compact-mode caller -- the compact line has no room for a
+    // full hardware name regardless of what UseShortHardwareNames is set to for the advanced
+    // overlay, so compact always shortens, independent of that setting.
+    private TitledLine? BuildSecondaryGpuLine(GpuAdapterReading? secondaryGpu, bool showName, bool alwaysShortName = false)
     {
         if (secondaryGpu is not { } gpu)
         {
             return null;
         }
 
-        var name = _settings.UseShortHardwareNames ? ShortenHardwareName(gpu.Name) : gpu.Name;
+        var name = alwaysShortName || _settings.UseShortHardwareNames ? ShortenHardwareName(gpu.Name) : gpu.Name;
         var label = showName ? $" ({name})" : string.Empty;
 
         return new TitledLine($"GPU2{label}", GpuTitleBrush(gpu.Vendor), $"{gpu.UsagePercent:0}%", GpuValueBrush(gpu.Vendor));
@@ -182,6 +185,9 @@ public sealed class HudViewModel : INotifyPropertyChanged
 
     private TitledLine _cpuFreqLine = new("CPU clock", NeutralBrush, "N/D", NeutralBrush);
     public TitledLine CpuFreqLine { get => _cpuFreqLine; private set => SetField(ref _cpuFreqLine, value); }
+
+    private TitledLine _gpuClockLine = new("GPU clock", NeutralBrush, "N/D", NeutralBrush);
+    public TitledLine GpuClockLine { get => _gpuClockLine; private set => SetField(ref _gpuClockLine, value); }
 
     private TitledLine _ramLine = new("RAM", NeutralBrush, "--", GoodBrush);
     public TitledLine RamLine { get => _ramLine; private set => SetField(ref _ramLine, value); }
@@ -362,6 +368,11 @@ public sealed class HudViewModel : INotifyPropertyChanged
             ? _settings.GpuNameOverride
             : snapshot.GpuActiveAdapterName;
 
+        // Compact mode has no room for a full hardware name, so it always shortens regardless
+        // of UseShortHardwareNames (which only governs the advanced overlay's own rows below).
+        var compactEffectiveCpuName = effectiveCpuName is { } compactRawCpuName ? ShortenHardwareName(compactRawCpuName) : null;
+        var compactEffectiveGpuName = effectiveGpuName is { } compactRawGpuName ? ShortenHardwareName(compactRawGpuName) : null;
+
         if (_settings.UseShortHardwareNames)
         {
             effectiveCpuName = effectiveCpuName is { } rawCpuName ? ShortenHardwareName(rawCpuName) : null;
@@ -375,8 +386,8 @@ public sealed class HudViewModel : INotifyPropertyChanged
         // itself is hidden when turned off.
         var cpuLabel = _settings.ShowCpuName && effectiveCpuName is { } cpuName ? $" ({cpuName})" : string.Empty;
         var gpuLabel = _settings.ShowGpuName && effectiveGpuName is { } gpuName ? $" ({gpuName})" : string.Empty;
-        var compactCpuLabel = _settings.CompactShowCpuName && effectiveCpuName is { } compactCpuName ? $" ({compactCpuName})" : string.Empty;
-        var compactGpuLabel = _settings.CompactShowGpuName && effectiveGpuName is { } compactGpuName ? $" ({compactGpuName})" : string.Empty;
+        var compactCpuLabel = _settings.CompactShowCpuName && compactEffectiveCpuName is { } compactCpuName ? $" ({compactCpuName})" : string.Empty;
+        var compactGpuLabel = _settings.CompactShowGpuName && compactEffectiveGpuName is { } compactGpuName ? $" ({compactGpuName})" : string.Empty;
 
         CpuLine = new TitledLine($"CPU{cpuLabel}", cpuTitleBrush, $"{snapshot.CpuUsagePercent:0}%", cpuValueBrush);
         GpuLine = new TitledLine($"GPU{gpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush);
@@ -464,6 +475,12 @@ public sealed class HudViewModel : INotifyPropertyChanged
             snapshot.GpuFanRpm.HasValue ? $"{snapshot.GpuFanRpm:0} RPM" : "N/D",
             gpuValueBrush);
 
+        GpuClockLine = new TitledLine(
+            $"GPU clock{gpuLabel}",
+            gpuTitleBrush,
+            snapshot.GpuCoreClockMhz.HasValue ? $"{snapshot.GpuCoreClockMhz:0} MHz" : "N/D",
+            gpuValueBrush);
+
         CpuCoreLines.Clear();
         if (snapshot.CpuCoreFrequenciesMhz.Length > 0)
         {
@@ -539,7 +556,7 @@ public sealed class HudViewModel : INotifyPropertyChanged
             CompactLines.Add(new TitledLine($"GPU{compactGpuLabel}", gpuTitleBrush, $"{snapshot.GpuUsagePercent:0}%", gpuValueBrush));
 
             if (_settings.CompactShowSecondaryGpu &&
-                BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.CompactShowGpuName) is { } secondaryLine)
+                BuildSecondaryGpuLine(snapshot.SecondaryGpu, _settings.CompactShowGpuName, alwaysShortName: true) is { } secondaryLine)
             {
                 CompactLines.Add(secondaryLine);
             }
@@ -560,6 +577,11 @@ public sealed class HudViewModel : INotifyPropertyChanged
         {
             var value = $"{snapshot.CpuTemperatureCelsius:0}°C";
             CompactLines.Add(new TitledLine("CPU temp", cpuTitleBrush, value, CpuTempValueBrush(snapshot.CpuVendor, snapshot.CpuTemperatureCelsius)));
+        }
+
+        if (_settings.CompactShowGpuClock && snapshot.GpuCoreClockMhz.HasValue)
+        {
+            CompactLines.Add(new TitledLine("GPU clock", gpuTitleBrush, $"{snapshot.GpuCoreClockMhz:0}MHz", gpuValueBrush));
         }
 
         if (_settings.CompactShowCpuFrequency && snapshot.CpuCoreFrequenciesMhz.Length > 0)

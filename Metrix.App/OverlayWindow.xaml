@@ -42,6 +42,7 @@
                     <TextBlock x:Name="TempTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="VramTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
                     <TextBlock x:Name="FanTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Effect="{StaticResource TextOutline}"/>
+                    <TextBlock x:Name="GpuClockTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>
                     <!-- Bloque GPU 2: mismos cuatro datos, duplicados, solo visible cuando hay
                          una segunda GPU real instalada (ver GpuMetricsService.ResolveAdapters). -->
                     <TextBlock x:Name="SecondaryGpuTextBlock" FontFamily="Consolas" FontSize="13" Margin="0,2,0,0" Visibility="Collapsed" Effect="{StaticResource TextOutline}"/>

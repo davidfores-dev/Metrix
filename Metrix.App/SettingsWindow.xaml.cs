@@ -63,6 +63,8 @@ public partial class SettingsWindow : Window
         CompactShowTempCheck.IsChecked = settings.CompactShowTemp;
         ShowFanCheck.IsChecked = settings.ShowFan;
         CompactShowFanCheck.IsChecked = settings.CompactShowFan;
+        ShowGpuClockCheck.IsChecked = settings.ShowGpuClock;
+        CompactShowGpuClockCheck.IsChecked = settings.CompactShowGpuClock;
         ShowVramCheck.IsChecked = settings.ShowVram;
         CompactShowVramCheck.IsChecked = settings.CompactShowVram;
         VramAsFreeCheck.IsChecked = settings.ShowVramAsFree;
@@ -265,6 +267,8 @@ public partial class SettingsWindow : Window
         _settings.CompactShowTemp = CompactShowTempCheck.IsChecked == true;
         _settings.ShowFan = ShowFanCheck.IsChecked == true;
         _settings.CompactShowFan = CompactShowFanCheck.IsChecked == true;
+        _settings.ShowGpuClock = ShowGpuClockCheck.IsChecked == true;
+        _settings.CompactShowGpuClock = CompactShowGpuClockCheck.IsChecked == true;
         _settings.ShowVram = ShowVramCheck.IsChecked == true;
         _settings.CompactShowVram = CompactShowVramCheck.IsChecked == true;
         _settings.ShowSecondaryGpu = ShowSecondaryGpuCheck.IsChecked == true;

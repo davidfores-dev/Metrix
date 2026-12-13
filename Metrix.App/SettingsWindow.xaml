@@ -137,6 +137,16 @@
             <CheckBox x:Name="ShowFanCheck" Grid.Column="1" HorizontalAlignment="Center"/>
             <CheckBox x:Name="CompactShowFanCheck" Grid.Column="2" HorizontalAlignment="Center"/>
         </Grid>
+        <Grid Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="46"/>
+                <ColumnDefinition Width="46"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Frecuencia GPU" Foreground="White" VerticalAlignment="Center"/>
+            <CheckBox x:Name="ShowGpuClockCheck" Grid.Column="1" HorizontalAlignment="Center"/>
+            <CheckBox x:Name="CompactShowGpuClockCheck" Grid.Column="2" HorizontalAlignment="Center"/>
+        </Grid>
         <Grid Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>

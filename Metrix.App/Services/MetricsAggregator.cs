@@ -59,16 +59,19 @@ public sealed class MetricsAggregator : IDisposable
             cpuTempCelsius = _pawnIoCpuTemp.ReadCpuTemperatureCelsius();
         }
 
+        var (cpuCoreFrequenciesMhz, cpuThreadFrequenciesMhz) = _cpu.ReadFrequenciesMhz();
+        var (cpuCoreUsagePercent, cpuThreadUsagePercent) = _cpu.ReadUsagePercents();
+
         return new MetricsSnapshot
         {
             CpuUsagePercent = _cpu.ReadUsagePercent(),
             CpuName = _cpu.Name,
             CpuVendor = _cpu.Vendor,
             CpuTemperatureCelsius = cpuTempCelsius,
-            CpuCoreFrequenciesMhz = _cpu.ReadPerCoreFrequencyMhz(),
-            CpuCoreUsagePercent = _cpu.ReadPerCoreUsagePercent(),
-            CpuThreadFrequenciesMhz = _cpu.ReadPerThreadFrequencyMhz(),
-            CpuThreadUsagePercent = _cpu.ReadPerThreadUsagePercentArray(),
+            CpuCoreFrequenciesMhz = cpuCoreFrequenciesMhz,
+            CpuCoreUsagePercent = cpuCoreUsagePercent,
+            CpuThreadFrequenciesMhz = cpuThreadFrequenciesMhz,
+            CpuThreadUsagePercent = cpuThreadUsagePercent,
             GpuUsagePercent = gpuUsage.Percent,
             GpuActiveAdapterName = gpuUsage.AdapterName,
             GpuVendor = _gpu.Vendor,
@@ -76,6 +79,7 @@ public sealed class MetricsAggregator : IDisposable
             GpuVramTotalMb = vramTotalMb,
             GpuTemperatureCelsius = sensors.TemperatureCelsius,
             GpuFanRpm = sensors.FanRpm,
+            GpuCoreClockMhz = sensors.CoreClockMhz,
             SecondaryGpu = secondaryGpu,
             SecondaryGpuBandwidth = _gpu.ReadEgpuBandwidth(secondaryGpu),
             RamUsedMb = usedMb,

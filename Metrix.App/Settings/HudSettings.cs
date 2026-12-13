@@ -138,6 +138,12 @@ public sealed class HudSettings
     public bool ShowFan { get; set; } = true;
     public bool CompactShowFan { get; set; } = true;
 
+    // GPU core clock in MHz (NVIDIA only for now, via NvidiaNvApiSensorProvider -- AMD/Intel
+    // show N/D until their own sensor providers add it). Off by default, opt-in like the other
+    // rows added this session.
+    public bool ShowGpuClock { get; set; } = false;
+    public bool CompactShowGpuClock { get; set; } = false;
+
     // Master on/off for the whole GPU2 block (name+usage, temp, VRAM, fan, eGPU bandwidth) --
     // separate from the per-row toggles above, which only apply once this is on.
     public bool ShowSecondaryGpu { get; set; } = true;

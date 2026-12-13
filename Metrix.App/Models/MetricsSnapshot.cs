@@ -22,6 +22,7 @@ public sealed class MetricsSnapshot
     public double GpuVramUsedMb { get; set; }
     public double GpuVramTotalMb { get; set; }
     public double? GpuFanRpm { get; set; }
+    public double? GpuCoreClockMhz { get; set; }
 
     // Set only when a second real GPU is actively working alongside the primary one (e.g. an
     // iGPU running Lossless Scaling's frame generation while the dGPU above renders the game)

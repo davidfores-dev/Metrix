@@ -197,6 +197,7 @@ public partial class OverlayWindow : Window
         SetTitledText(RamTextBlock, _viewModel.RamLine);
         SetTitledText(VramTextBlock, _viewModel.VramLine);
         SetTitledText(FanTextBlock, _viewModel.FanLine);
+        SetTitledText(GpuClockTextBlock, _viewModel.GpuClockLine);
         SetCompactText();
 
         RefreshCpuCoreLines();
@@ -667,6 +668,7 @@ public partial class OverlayWindow : Window
         RamTextBlock.Visibility = ToVisibility(_settings.ShowRam);
         VramTextBlock.Visibility = ToVisibility(_settings.ShowVram);
         FanTextBlock.Visibility = ToVisibility(_settings.ShowFan);
+        GpuClockTextBlock.Visibility = ToVisibility(_settings.ShowGpuClock);
     }
 
     private static Visibility ToVisibility(bool show) => show ? Visibility.Visible : Visibility.Collapsed;

@@ -1,6 +1,6 @@
 namespace Metrix.App.Services.Gpu;
 
-public readonly record struct GpuSensorReading(double? TemperatureCelsius, double? FanRpm);
+public readonly record struct GpuSensorReading(double? TemperatureCelsius, double? FanRpm, double? CoreClockMhz = null);
 
 /// <summary>
 /// One implementation per GPU vendor, each wrapping only that vendor's own public, user-mode

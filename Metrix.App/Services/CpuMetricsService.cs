@@ -59,8 +59,8 @@ public sealed class CpuMetricsService : IDisposable
     public CpuVendor Vendor { get; }
 
     // Real physical core count (e.g. 4 on an i7-7700HQ) and logical thread count (8 on the same
-    // CPU, with hyperthreading/SMT) -- from the same topology query ReadPerCoreFrequencyMhz/
-    // ReadPerCoreUsagePercent already use, not Environment.ProcessorCount alone (which only gives
+    // CPU, with hyperthreading/SMT) -- from the same topology query ReadFrequenciesMhz/
+    // ReadUsagePercents already use, not Environment.ProcessorCount alone (which only gives
     // the thread count, not the physical split).
     public int PhysicalCoreCount { get; }
     public int LogicalThreadCount { get; }
@@ -116,16 +116,20 @@ public sealed class CpuMetricsService : IDisposable
     }
 
     /// <summary>
-    /// One live MHz value per physical core (sized to the real core count -- e.g. 8 on an
-    /// 8-core/16-thread CPU, not 16). For a core with SMT siblings, the highest of its
-    /// siblings' live frequency is reported, since whichever thread is actually busy reflects
-    /// the core's real current boost state.
+    /// Live clock, per physical core AND per logical thread, from a SINGLE WMI query -- calling
+    /// ReadPerThreadPerformancePercent() separately for each (the original shape of this method)
+    /// doubled the per-tick WMI query rate once the per-thread detail view was added, and that
+    /// "Processor Information" perfmon provider is flaky enough under rapid repeated querying
+    /// that one of the two calls would occasionally come back missing an instance -- the
+    /// per-core side hid it (whichever SMT sibling still had data won the Math.Max), but the raw
+    /// per-thread numbers showed it directly as a stall/zero. One shared query removes the
+    /// duplicate load entirely instead of trying to paper over its flakiness.
     /// </summary>
-    public double[] ReadPerCoreFrequencyMhz()
+    public (double[] PerCore, double[] PerThread) ReadFrequenciesMhz()
     {
         if (_physicalCoreThreadIndices.Length == 0 || _baseClockMhz <= 0)
         {
-            return Array.Empty<double>();
+            return (Array.Empty<double>(), Array.Empty<double>());
         }
 
         try
@@ -133,10 +137,10 @@ public sealed class CpuMetricsService : IDisposable
             var perThreadPercent = ReadPerThreadPerformancePercent();
             if (perThreadPercent.Count == 0)
             {
-                return Array.Empty<double>();
+                return (Array.Empty<double>(), Array.Empty<double>());
             }
 
-            var result = new double[_physicalCoreThreadIndices.Length];
+            var perCore = new double[_physicalCoreThreadIndices.Length];
             for (var coreIndex = 0; coreIndex < _physicalCoreThreadIndices.Length; coreIndex++)
             {
                 double best = 0;
@@ -148,30 +152,33 @@ public sealed class CpuMetricsService : IDisposable
                     }
                 }
 
-                result[coreIndex] = best;
+                perCore[coreIndex] = best;
             }
 
-            return result;
+            var perThread = new double[LogicalThreadCount];
+            for (var i = 0; i < LogicalThreadCount; i++)
+            {
+                perThread[i] = perThreadPercent.TryGetValue(i, out var percent) ? _baseClockMhz * percent / 100.0 : 0;
+            }
+
+            return (perCore, perThread);
         }
         catch
         {
-            return Array.Empty<double>();
+            return (Array.Empty<double>(), Array.Empty<double>());
         }
     }
 
     /// <summary>
-    /// One live usage % per physical core (same sizing/sibling rules as
-    /// ReadPerCoreFrequencyMhz). Uses the legacy "Processor" WMI class's basic %busy counter --
-    /// exactly what's needed here, unlike the newer "Processor Information" class used above for
-    /// frequency scaling. Queried directly via WMI (out-of-process, inside wmiprvse.exe), not
-    /// through System.Diagnostics.PerformanceCounter -- see the class-level doc comment for why
-    /// that in-process API is avoided entirely in this app.
+    /// Live usage %, per physical core AND per logical thread, from a SINGLE WMI query -- same
+    /// reasoning as ReadFrequenciesMhz above, but against the legacy "Processor" class's basic
+    /// %busy counter instead of "Processor Information".
     /// </summary>
-    public double[] ReadPerCoreUsagePercent()
+    public (double[] PerCore, double[] PerThread) ReadUsagePercents()
     {
         if (_physicalCoreThreadIndices.Length == 0)
         {
-            return Array.Empty<double>();
+            return (Array.Empty<double>(), Array.Empty<double>());
         }
 
         try
@@ -179,10 +186,10 @@ public sealed class CpuMetricsService : IDisposable
             var perThreadPercent = ReadPerThreadUsagePercent();
             if (perThreadPercent.Count == 0)
             {
-                return Array.Empty<double>();
+                return (Array.Empty<double>(), Array.Empty<double>());
             }
 
-            var result = new double[_physicalCoreThreadIndices.Length];
+            var perCore = new double[_physicalCoreThreadIndices.Length];
             for (var coreIndex = 0; coreIndex < _physicalCoreThreadIndices.Length; coreIndex++)
             {
                 double best = 0;
@@ -194,81 +201,20 @@ public sealed class CpuMetricsService : IDisposable
                     }
                 }
 
-                result[coreIndex] = best;
+                perCore[coreIndex] = best;
             }
 
-            return result;
-        }
-        catch
-        {
-            return Array.Empty<double>();
-        }
-    }
-
-    /// <summary>
-    /// One live MHz value per logical thread (sized to LogicalThreadCount, e.g. 8 on an
-    /// 8-thread CPU) -- unlike ReadPerCoreFrequencyMhz, does NOT collapse SMT siblings into one
-    /// value per physical core.
-    /// </summary>
-    public double[] ReadPerThreadFrequencyMhz()
-    {
-        if (LogicalThreadCount == 0 || _baseClockMhz <= 0)
-        {
-            return Array.Empty<double>();
-        }
-
-        try
-        {
-            var perThreadPercent = ReadPerThreadPerformancePercent();
-            if (perThreadPercent.Count == 0)
-            {
-                return Array.Empty<double>();
-            }
-
-            var result = new double[LogicalThreadCount];
+            var perThread = new double[LogicalThreadCount];
             for (var i = 0; i < LogicalThreadCount; i++)
             {
-                result[i] = perThreadPercent.TryGetValue(i, out var percent) ? _baseClockMhz * percent / 100.0 : 0;
+                perThread[i] = perThreadPercent.TryGetValue(i, out var v) ? v : 0;
             }
 
-            return result;
+            return (perCore, perThread);
         }
         catch
         {
-            return Array.Empty<double>();
-        }
-    }
-
-    /// <summary>
-    /// One live usage % per logical thread (same sizing as ReadPerThreadFrequencyMhz) -- unlike
-    /// ReadPerCoreUsagePercent, does NOT collapse SMT siblings into one value per physical core.
-    /// </summary>
-    public double[] ReadPerThreadUsagePercentArray()
-    {
-        if (LogicalThreadCount == 0)
-        {
-            return Array.Empty<double>();
-        }
-
-        try
-        {
-            var perThread = ReadPerThreadUsagePercent();
-            if (perThread.Count == 0)
-            {
-                return Array.Empty<double>();
-            }
-
-            var result = new double[LogicalThreadCount];
-            for (var i = 0; i < LogicalThreadCount; i++)
-            {
-                result[i] = perThread.TryGetValue(i, out var v) ? v : 0;
-            }
-
-            return result;
-        }
-        catch
-        {
-            return Array.Empty<double>();
+            return (Array.Empty<double>(), Array.Empty<double>());
         }
     }
 
@@ -363,7 +309,7 @@ public sealed class CpuMetricsService : IDisposable
 
     // Win32_Processor.Name comes back as a marketing string like
     // "Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz" -- strip the (R)/(TM) legal noise and the
-    // trailing clock speed (already shown live, separately, by ReadPerCoreFrequencyMhz) so the
+    // trailing clock speed (already shown live, separately, by ReadFrequenciesMhz) so the
     // HUD shows just "Intel Core i7-7700HQ". Manufacturer comes back as the raw CPUID vendor
     // string ("GenuineIntel"/"AuthenticAMD") -- used only to pick the HUD's per-vendor title
     // color (see HudViewModel), not shown anywhere itself.

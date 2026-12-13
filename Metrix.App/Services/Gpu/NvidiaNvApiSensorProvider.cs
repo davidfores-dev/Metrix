@@ -29,6 +29,7 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
     private const uint ID_EnumPhysicalGPUs = 0xE5AC921F;
     private const uint ID_GPU_GetThermalSettings = 0xE3640A56;
     private const uint ID_GPU_GetTachReading = 0x5F608315;
+    private const uint ID_GPU_GetAllClockFrequencies = 0x1BD69F49;
     private const uint ID_Unload = 0xD22BDD7E;
 
     [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface")]
@@ -38,6 +39,7 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
     private delegate int EnumPhysicalGPUsDelegate([Out] IntPtr[] gpuHandles, out int gpuCount);
     private delegate int GetThermalSettingsDelegate(IntPtr gpuHandle, int sensorIndex, ref NV_GPU_THERMAL_SETTINGS settings);
     private delegate int GetTachReadingDelegate(IntPtr gpuHandle, out int rpm);
+    private delegate int GetAllClockFrequenciesDelegate(IntPtr gpuHandle, ref NV_GPU_CLOCK_FREQUENCIES frequencies);
     private delegate int UnloadDelegate();
 
     [StructLayout(LayoutKind.Sequential)]
@@ -70,10 +72,46 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
     // sensor target that NVAPI also rejected with NVAPI_INVALID_ARGUMENT.
     private const int NVAPI_THERMAL_TARGET_ALL = 15;
 
+    // NV_GPU_PUBLIC_CLOCK_ID: domain 0 in NV_GPU_CLOCK_FREQUENCIES.Domain[] is always
+    // NVAPI_GPU_PUBLIC_CLOCK_GRAPHICS -- the GPU core clock every monitoring tool (GPU-Z,
+    // Afterburner) shows as "Core Clock"/"GPU Clock".
+    private const int GraphicsClockDomainIndex = 0;
+
+    // NVAPI_GPU_CLOCK_FREQUENCIES_CLOCK_TYPE: 0 = current (post-boost) clock, not the nominal
+    // base clock -- the live, moving number, same reasoning as the CPU clock in CpuMetricsService.
+    private const uint ClockTypeCurrent = 0;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NV_GPU_CLOCK_DOMAIN
+    {
+        // Bit 0 = bIsPresent; frequency is in kHz when present.
+        public uint Flags;
+        public uint FrequencyKhz;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NV_GPU_CLOCK_FREQUENCIES
+    {
+        public uint Version;
+        public uint ClockType;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]
+        public uint[] Reserved;
+        // NVAPI_MAX_GPU_PUBLIC_CLOCKS = 32.
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public NV_GPU_CLOCK_DOMAIN[] Domain;
+    }
+
+    // sizeof(NV_GPU_CLOCK_FREQUENCIES) | (version << 16): 4 (Version) + 4 (ClockType) +
+    // 8*4 (Reserved) + 32*8 (Domain, 2 uints each) = 4+4+32+256 = 296 bytes, NVAPI struct
+    // version 2 -- same "get this wrong and NVAPI silently rejects the call" risk as the
+    // thermal-settings version above, so spelled out here rather than guessed.
+    private const int NV_GPU_CLOCK_FREQUENCIES_VER = 296 | (2 << 16);
+
     private InitializeDelegate? _initialize;
     private EnumPhysicalGPUsDelegate? _enumGpus;
     private GetThermalSettingsDelegate? _getThermal;
     private GetTachReadingDelegate? _getTach;
+    private GetAllClockFrequenciesDelegate? _getClocks;
     private UnloadDelegate? _unload;
 
     private IntPtr _gpuHandle = IntPtr.Zero;
@@ -89,6 +127,7 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
             _enumGpus = GetDelegate<EnumPhysicalGPUsDelegate>(ID_EnumPhysicalGPUs);
             _getThermal = GetDelegate<GetThermalSettingsDelegate>(ID_GPU_GetThermalSettings);
             _getTach = GetDelegate<GetTachReadingDelegate>(ID_GPU_GetTachReading);
+            _getClocks = GetDelegate<GetAllClockFrequenciesDelegate>(ID_GPU_GetAllClockFrequencies);
             _unload = GetDelegate<UnloadDelegate>(ID_Unload);
 
             if (_initialize is null || _enumGpus is null || _getThermal is null)
@@ -129,11 +168,12 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
     {
         if (_gpuHandle == IntPtr.Zero)
         {
-            return new GpuSensorReading(null, null);
+            return new GpuSensorReading(null, null, null);
         }
 
         double? temp = null;
         double? fanRpm = null;
+        double? coreClockMhz = null;
 
         try
         {
@@ -161,7 +201,31 @@ public sealed class NvidiaNvApiSensorProvider : IGpuSensorProvider
             // Leave fanRpm as null.
         }
 
-        return new GpuSensorReading(temp, fanRpm);
+        try
+        {
+            var frequencies = new NV_GPU_CLOCK_FREQUENCIES
+            {
+                Version = (uint)NV_GPU_CLOCK_FREQUENCIES_VER,
+                ClockType = ClockTypeCurrent,
+                Reserved = new uint[8],
+                Domain = new NV_GPU_CLOCK_DOMAIN[32],
+            };
+
+            if (_getClocks is not null && _getClocks(_gpuHandle, ref frequencies) == NVAPI_OK)
+            {
+                var graphics = frequencies.Domain[GraphicsClockDomainIndex];
+                if ((graphics.Flags & 1) != 0)
+                {
+                    coreClockMhz = graphics.FrequencyKhz / 1000.0;
+                }
+            }
+        }
+        catch
+        {
+            // Leave coreClockMhz as null.
+        }
+
+        return new GpuSensorReading(temp, fanRpm, coreClockMhz);
     }
 
     public void Dispose()
